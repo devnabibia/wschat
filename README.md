@@ -32,6 +32,19 @@ go run . -addr :9000
 
 The server also reads the `PORT` environment variable (useful on Render and other platforms).
 
+## Accounts (PostgreSQL required)
+
+Set `DATABASE_URL` to a PostgreSQL connection string before starting the server. On startup, WSChat creates the account and session tables. The account API provides:
+
+- `POST /api/register` with `{"username":"alice","password":"at-least-10-chars"}`
+- `POST /api/login` with the same fields
+- `GET /api/me` to inspect the authenticated account
+- `POST /api/logout` to revoke the current session
+
+Passwords are stored as PBKDF2-HMAC-SHA256 hashes with per-user random salts. Login issues a random, server-side session token in an HttpOnly, Secure, SameSite cookie. When `DATABASE_URL` is configured, the WebSocket endpoint requires that authenticated cookie and ignores the supplied `user` query parameter. Without a database, the original anonymous demo remains available and account endpoints return 503.
+
+The SQL schema for the next persistent-conversation phase is in `migrations/001_accounts_and_messaging.sql`; direct-message and message-history HTTP handlers are not yet wired up.
+
 ## HTTP endpoints
 
 | Endpoint | Purpose |
