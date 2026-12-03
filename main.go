@@ -9,8 +9,10 @@ import (
 	"log"
 	"net/http"
 	_ "net/http/pprof"
+	"net/url"
 	"os"
 	"os/signal"
+	"regexp"
 	"strings"
 	"syscall"
 	"time"
@@ -18,21 +20,35 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-// The browser demo (HTML + compiled TypeScript client) lives inside the binary,
-// so `go run .` is the only command needed.
+// The browser demo (HTML + compiled TypeScript client) lives inside the binary.
 //
 //go:embed web
 var webFS embed.FS
 
-var upgrader = websocket.Upgrader{
-	ReadBufferSize:  1024, // small buffers = less memory per connection
-	WriteBufferSize: 1024,
-	// TODO: restrict origins in production.
-	CheckOrigin: func(r *http.Request) bool { return true },
-}
+var (
+	upgrader = websocket.Upgrader{
+		ReadBufferSize:  1024,
+		WriteBufferSize: 1024,
+		CheckOrigin: func(r *http.Request) bool {
+			origin := r.Header.Get("Origin")
+			if origin == "" { // CLI clients do not send Origin.
+				return true
+			}
+			u, err := url.Parse(origin)
+			return err == nil && u.Host != "" && strings.EqualFold(u.Host, r.Host)
+		},
+	}
+	validUser = regexp.MustCompile(`^[A-Za-z0-9_]{2,32}$`)
+)
 
 func main() {
-	addr := flag.String("addr", ":8080", "listen address")
+	defaultAddr := os.Getenv("PORT")
+	if defaultAddr == "" {
+		defaultAddr = ":8080"
+	} else if !strings.HasPrefix(defaultAddr, ":") {
+		defaultAddr = ":" + defaultAddr
+	}
+	addr := flag.String("addr", defaultAddr, "listen address")
 	flag.Parse()
 
 	hub := NewHub()
@@ -40,10 +56,9 @@ func main() {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/ws", func(w http.ResponseWriter, r *http.Request) {
-		// TODO: replace with real auth (e.g. verify a JWT) before upgrading.
-		user := r.URL.Query().Get("user")
-		if user == "" {
-			http.Error(w, "user required", http.StatusUnauthorized)
+		user := strings.TrimSpace(r.URL.Query().Get("user"))
+		if !validUser.MatchString(user) {
+			http.Error(w, "user must be 2-32 letters, numbers, or underscores", http.StatusUnauthorized)
 			return
 		}
 		conn, err := upgrader.Upgrade(w, r, nil)
@@ -53,12 +68,15 @@ func main() {
 		NewClient(user, conn, hub, pres).Run()
 	})
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
-		w.Write([]byte("ok"))
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ok"))
 	})
 	mux.HandleFunc("/stats", func(w http.ResponseWriter, _ *http.Request) {
-		json.NewEncoder(w).Encode(map[string]int64{
-			"active_connections":  activeConns.Load(),
-			"messages_fanned":     messagesFanned.Load(),
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]int64{
+			"active_connections": activeConns.Load(),
+			"messages_fanned": messagesFanned.Load(),
 			"slow_consumer_drops": droppedSlow.Load(),
 		})
 	})
@@ -68,29 +86,35 @@ func main() {
 	}
 	mux.Handle("/", http.FileServer(http.FS(webRoot)))
 
-	srv := &http.Server{Addr: *addr, Handler: mux}
+	srv := &http.Server{
+		Addr:              *addr,
+		Handler:           mux,
+		ReadHeaderTimeout: 5 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
 
-	// pprof on localhost only: http://localhost:6060/debug/pprof/
-	go func() { log.Println(http.ListenAndServe("localhost:6060", nil)) }()
-
+	// pprof is intentionally bound to loopback, never the public interface.
 	go func() {
-		host := *addr
-		if strings.HasPrefix(host, ":") {
-			host = "localhost" + host
-		}
-		log.Printf("listening on %s  ->  open http://%s", *addr, host)
-		if err := srv.ListenAndServe(); err != http.ErrServerClosed {
-			log.Fatal(err)
+		if err := http.ListenAndServe("localhost:6060", nil); err != nil && err != http.ErrServerClosed {
+			log.Printf("pprof stopped: %v", err)
 		}
 	}()
 
-	// graceful shutdown
+	go func() {
+		log.Printf("wschat listening on %s", *addr)
+		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			log.Fatalf("HTTP server: %v", err)
+		}
+	}()
+
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
 	<-stop
 	log.Println("shutting down...")
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	srv.Shutdown(ctx)
+	if err := srv.Shutdown(ctx); err != nil {
+		log.Printf("HTTP shutdown: %v", err)
+	}
 	hub.CloseAll()
 }
