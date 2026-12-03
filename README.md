@@ -1,48 +1,139 @@
-# wschat
+# WSChat
 
-WebSocket pub/sub server (Go) with presence, fan-out, a typed TypeScript
-client, and a browser demo, all in one binary.
+A lightweight real-time chat and pub/sub server built with **Go, WebSockets, and TypeScript**. The Go binary serves the browser client directly, so running the app does not require Node.js.
 
-## Run
+## Features
 
-    go run .
+- Real-time room messaging over WebSockets
+- Multiple rooms/topics per connection
+- Online presence with multi-tab/device tracking and reconnect debounce
+- Automatic client reconnection with exponential backoff and jitter
+- Typed TypeScript SDK with unit tests
+- Responsive account interface with registration, sign-in, user search, private chats, and message history
+- Live private-message delivery over authenticated WebSocket subscriptions
+- Sharded topic fan-out and bounded per-client send queues
+- Health and operational stats endpoints
+- Graceful shutdown, Docker image, Render Blueprint, and CI workflow
 
-Open http://localhost:8080 in two tabs and chat. That's it: the web UI and the
-compiled TypeScript client are embedded in the binary (`web/`), so no Node or
-npm is needed to run.
+## Run locally
 
-Flags: `-addr :9000` to change the port.
+Requirements: Go 1.22 or newer.
 
-## Load test (optional)
+```bash
+go run .
+```
 
-    ulimit -n 200000
-    go run ./cmd/loadtest -n 10000 -rooms 50 -rate 0.2 -d 60s
+Open [http://localhost:8080](http://localhost:8080). Without `DATABASE_URL`, the original anonymous room-chat transport is available for SDK/demo testing, while account registration and private chats are disabled. To use the account-based interface, configure PostgreSQL as described below.
 
-Inspect: `curl localhost:8080/stats`, pprof at http://localhost:6060/debug/pprof/
-Race check: `go run -race .`
+Change the port:
 
-## TypeScript client (only needed if you change it)
+```bash
+go run . -addr :9000
+```
 
-Source is in `client-ts/`. The compiled browser build is committed in `web/js/`.
+The server also reads the `PORT` environment variable (useful on Render and other platforms).
 
-    cd client-ts && npm install
-    npm test                          # unit tests (fake WebSocket)
-    npm run build:web                 # recompile demo + SDK into ../web/js
-    npm run example -- alice general  # terminal chat client (Node 22+)
+## Accounts (PostgreSQL required)
 
-    import { ChatClient } from "wschat-client";
-    const c = new ChatClient({ url: "ws://localhost:8080/ws", user: "alice" });
-    c.subscribe<string>("general", (m) => console.log(m.from, m.data));
-    c.onPresence((p) => console.log(p.from, p.data));
-    await c.connect();
-    c.publish("general", "hello");
+Set `DATABASE_URL` to a PostgreSQL connection string before starting the server. On startup, WSChat creates the account, session, conversation, membership, and message tables. The account API provides:
 
-## Layout
+- `POST /api/register` with `{"username":"alice","password":"at-least-10-chars"}`
+- `POST /api/login` with the same fields
+- `GET /api/me` to inspect the authenticated account
+- `POST /api/logout` to revoke the current session
+- `GET /api/users?q=al` to search usernames (authenticated)
+- `GET /api/conversations` to list your private conversations
+- `POST /api/conversations` with `{"username":"bob"}` to create or reuse a one-to-one conversation
+- `GET /api/conversations/{id}/messages` to load the latest 100 messages
+- `POST /api/conversations/{id}/messages` with `{"body":"Hello"}` to save a private message
 
-    main.go       server, routes, embedded web UI, graceful shutdown
-    hub.go        sharded topic -> subscribers, fan-out
-    client.go     per-connection read/write pumps, slow-consumer policy
-    presence.go   multi-device presence with reconnect debounce
-    web/          index.html + compiled JS (embedded via go:embed)
-    client-ts/    TypeScript SDK, demo source, tests
-    cmd/loadtest/ load generator
+Passwords are stored as PBKDF2-HMAC-SHA256 hashes with per-user random salts. Login issues a random, server-side session token in an HttpOnly, Secure, SameSite cookie. When `DATABASE_URL` is configured, the WebSocket endpoint requires that authenticated cookie and ignores the supplied `user` query parameter. Without a database, the original anonymous demo remains available and account endpoints return 503.
+
+The server automatically creates the account, session, conversation, membership, and message tables at startup. The browser interface uses these APIs for account management, private conversations, and persistent message history. New messages are broadcast over authenticated WebSocket topics (`dm:{id}`); only conversation members may subscribe, read, or send. The browser keeps a low-frequency HTTP sync as a fallback if the live connection drops.
+
+## HTTP endpoints
+
+| Endpoint | Purpose |
+| --- | --- |
+| `/` | Embedded browser chat |
+| `/ws?user=...` | WebSocket connection |
+| `/healthz` | Health check |
+| `/stats` | Active connection and fan-out counters |
+| `localhost:6060/debug/pprof/` | Local-only Go profiling |
+
+The pprof listener is bound to loopback and is not exposed publicly.
+
+## WebSocket protocol
+
+Client messages are JSON:
+
+```json
+{"type":"subscribe","topic":"general"}
+{"type":"publish","topic":"general","data":"Hello everyone"}
+{"type":"unsubscribe","topic":"general"}
+{"type":"who"}
+```
+
+Server events include `message`, `presence`, `who`, `ok`, and `error`.
+
+Usernames must be 2-32 characters from `A-Z`, `a-z`, `0-9`, and underscore. Topics must be 1-64 characters and start with a letter or number; subsequent characters may also include `.`, `_`, `:`, and `-`. A connection may subscribe to at most 100 topics. WebSocket payloads are limited to 4 KB.
+
+## TypeScript SDK
+
+The SDK source is in `client-ts/`.
+
+```bash
+cd client-ts
+npm ci
+npm test
+npm run typecheck
+npm run build
+npm run build:web
+```
+
+Example:
+
+```ts
+import { ChatClient } from "wschat-client";
+
+const chat = new ChatClient({
+  url: "wss://your-host.example/ws",
+  user: "alice",
+});
+
+chat.subscribe("general", (message) => {
+  console.log(message.from, message.data);
+});
+
+chat.onPresence((event) => {
+  console.log(event.from, event.data);
+});
+
+await chat.connect();
+chat.publish("general", "Hello!");
+```
+
+## Docker
+
+```bash
+docker build -t wschat .
+docker run --rm -p 8080:8080 -e PORT=8080 wschat
+```
+
+## Deploy to Render
+
+The included `render.yaml` defines a Docker web service with `/healthz` as its health check. Connect this repository to Render and create a Blueprint instance.
+
+## Tests and quality checks
+
+```bash
+go test -race ./...
+go vet ./...
+go build ./...
+```
+
+GitHub Actions runs the Go and TypeScript checks on pushes and pull requests.
+
+## Important production limitations
+
+The account interface requires a persistent PostgreSQL database; without `DATABASE_URL`, account routes intentionally return 503. The service does not provide end-to-end encryption. Before public production use, add login throttling, abuse/reporting controls, account recovery, automated database integration tests, and a documented retention/deletion policy. Do not treat server-side TLS or password hashing as end-to-end encryption.
