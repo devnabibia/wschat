@@ -12,6 +12,22 @@ permissions:
 jobs:
   go:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: wschat
+          POSTGRES_PASSWORD: wschat
+          POSTGRES_DB: wschat_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U wschat -d wschat_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      TEST_DATABASE_URL: postgres://wschat:wschat@localhost:5432/wschat_test?sslmode=disable
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
