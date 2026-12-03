@@ -10,16 +10,19 @@ import (
  "encoding/json"
  "fmt"
  "io"
+ "net"
  "net/http"
  "strconv"
  "strings"
+ "sync"
  "time"
 )
 
 const sessionCookie = "wschat_session"
 const passwordIterations = 310000
 
-type authServer struct { db *sql.DB; hub *Hub }
+type authServer struct { db *sql.DB; hub *Hub; rateMu sync.Mutex; authAttempts map[string]authRateWindow }
+type authRateWindow struct { started time.Time; count int }
 type authAccount struct { ID int64 `json:"id"`; Username string `json:"username"` }
 type chatMessage struct { ID int64 `json:"id"`; ConversationID int64 `json:"conversation_id"`; SenderID int64 `json:"sender_id"`; Sender string `json:"sender"`; Body string `json:"body"`; CreatedAt time.Time `json:"created_at"` }
 type conversationSummary struct { ID int64 `json:"id"`; Username string `json:"username"`; LastMessage string `json:"last_message"`; UpdatedAt time.Time `json:"updated_at"` }
@@ -65,11 +68,34 @@ func (a *authServer) currentAccount(r *http.Request)(authAccount,error){
 }
 func writeAuthJSON(w http.ResponseWriter,status int,v any){w.Header().Set("Content-Type","application/json");w.WriteHeader(status);_ = json.NewEncoder(w).Encode(v)}
 func decodeJSON(w http.ResponseWriter,r *http.Request,v any)error{r.Body=http.MaxBytesReader(w,r.Body,16*1024);d:=json.NewDecoder(r.Body);if err:=d.Decode(v);err!=nil{return err};var extra any;if err:=d.Decode(&extra);err==io.EOF{return nil};return fmt.Errorf("request must contain one JSON value")}
+func (a *authServer) allowAuthAttempt(w http.ResponseWriter, r *http.Request, action string, limit int) bool {
+ ip := r.RemoteAddr
+ if host, _, err := net.SplitHostPort(ip); err == nil { ip = host }
+ if forwarded := strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-For"), ",")[0]); forwarded != "" { ip = forwarded }
+ key := action + ":" + ip
+ now := time.Now()
+ a.rateMu.Lock()
+ if a.authAttempts == nil { a.authAttempts = make(map[string]authRateWindow) }
+ window, ok := a.authAttempts[key]
+ if !ok || now.Sub(window.started) >= 15*time.Minute { window = authRateWindow{started: now} }
+ if window.count >= limit {
+  retry := int((15*time.Minute - now.Sub(window.started)).Seconds())
+  a.rateMu.Unlock()
+  w.Header().Set("Retry-After", strconv.Itoa(retry+1))
+  writeAuthJSON(w, http.StatusTooManyRequests, map[string]string{"error":"too many attempts; try again later"})
+  return false
+ }
+ window.count++
+ a.authAttempts[key] = window
+ if len(a.authAttempts) > 10000 { for k, v := range a.authAttempts { if now.Sub(v.started) >= 15*time.Minute { delete(a.authAttempts, k) } } }
+ a.rateMu.Unlock()
+ return true
+}
 func (a *authServer) requireAccount(w http.ResponseWriter,r *http.Request)(authAccount,bool){u,err:=a.currentAccount(r);if err!=nil{writeAuthJSON(w,401,map[string]string{"error":"authentication required"});return authAccount{},false};return u,true}
 
 func (a *authServer) routes(mux *http.ServeMux){
- mux.HandleFunc("/api/register",func(w http.ResponseWriter,r *http.Request){if r.Method!="POST"{http.Error(w,"method not allowed",405);return};var in struct{Username string `json:"username"`;Password string `json:"password"`};if decodeJSON(w,r,&in)!=nil||!validUser.MatchString(in.Username){writeAuthJSON(w,400,map[string]string{"error":"username must be 2-32 letters, numbers, or underscores"});return};record,err:=makePassword(in.Password);if err!=nil{writeAuthJSON(w,400,map[string]string{"error":err.Error()});return};var id int64;err=a.db.QueryRow("INSERT INTO users(username,password_hash) VALUES($1,$2) RETURNING id",in.Username,record).Scan(&id);if err!=nil{writeAuthJSON(w,409,map[string]string{"error":"username is already taken"});return};if a.issueSession(w,r,id)!=nil{writeAuthJSON(w,500,map[string]string{"error":"could not create session"});return};writeAuthJSON(w,201,authAccount{ID:id,Username:in.Username})})
- mux.HandleFunc("/api/login",func(w http.ResponseWriter,r *http.Request){if r.Method!="POST"{http.Error(w,"method not allowed",405);return};var in struct{Username string `json:"username"`;Password string `json:"password"`};if decodeJSON(w,r,&in)!=nil{writeAuthJSON(w,400,map[string]string{"error":"invalid request"});return};var u authAccount;var record string;err:=a.db.QueryRow("SELECT id,username,password_hash FROM users WHERE username=$1",in.Username).Scan(&u.ID,&u.Username,&record);if err!=nil||!verifyPassword(in.Password,record){writeAuthJSON(w,401,map[string]string{"error":"invalid username or password"});return};if a.issueSession(w,r,u.ID)!=nil{writeAuthJSON(w,500,map[string]string{"error":"could not create session"});return};writeAuthJSON(w,200,u)})
+ mux.HandleFunc("/api/register",func(w http.ResponseWriter,r *http.Request){if r.Method!="POST"{http.Error(w,"method not allowed",405);return};if !a.allowAuthAttempt(w,r,"register",5){return};var in struct{Username string `json:"username"`;Password string `json:"password"`};if decodeJSON(w,r,&in)!=nil||!validUser.MatchString(in.Username){writeAuthJSON(w,400,map[string]string{"error":"username must be 2-32 letters, numbers, or underscores"});return};record,err:=makePassword(in.Password);if err!=nil{writeAuthJSON(w,400,map[string]string{"error":err.Error()});return};var id int64;err=a.db.QueryRow("INSERT INTO users(username,password_hash) VALUES($1,$2) RETURNING id",in.Username,record).Scan(&id);if err!=nil{writeAuthJSON(w,409,map[string]string{"error":"username is already taken"});return};if a.issueSession(w,r,id)!=nil{writeAuthJSON(w,500,map[string]string{"error":"could not create session"});return};writeAuthJSON(w,201,authAccount{ID:id,Username:in.Username})})
+ mux.HandleFunc("/api/login",func(w http.ResponseWriter,r *http.Request){if r.Method!="POST"{http.Error(w,"method not allowed",405);return};if !a.allowAuthAttempt(w,r,"login",10){return};var in struct{Username string `json:"username"`;Password string `json:"password"`};if decodeJSON(w,r,&in)!=nil{writeAuthJSON(w,400,map[string]string{"error":"invalid request"});return};var u authAccount;var record string;err:=a.db.QueryRow("SELECT id,username,password_hash FROM users WHERE username=$1",in.Username).Scan(&u.ID,&u.Username,&record);if err!=nil||!verifyPassword(in.Password,record){writeAuthJSON(w,401,map[string]string{"error":"invalid username or password"});return};if a.issueSession(w,r,u.ID)!=nil{writeAuthJSON(w,500,map[string]string{"error":"could not create session"});return};writeAuthJSON(w,200,u)})
  mux.HandleFunc("/api/logout",func(w http.ResponseWriter,r *http.Request){if r.Method!="POST"{http.Error(w,"method not allowed",405);return};if c,err:=r.Cookie(sessionCookie);err==nil{_,_=a.db.Exec("DELETE FROM sessions WHERE token_hash=$1",tokenDigest(c.Value))};http.SetCookie(w,&http.Cookie{Name:sessionCookie,Value:"",Path:"/",HttpOnly:true,Secure:r.TLS!=nil||strings.EqualFold(r.Header.Get("X-Forwarded-Proto"),"https"),SameSite:http.SameSiteLaxMode,MaxAge:-1});writeAuthJSON(w,200,map[string]bool{"ok":true})})
  mux.HandleFunc("/api/me",func(w http.ResponseWriter,r *http.Request){if r.Method!="GET"{http.Error(w,"method not allowed",405);return};u,ok:=a.requireAccount(w,r);if ok{writeAuthJSON(w,200,u)}})
  mux.HandleFunc("/api/users",func(w http.ResponseWriter,r *http.Request){if r.Method!="GET"{http.Error(w,"method not allowed",405);return};u,ok:=a.requireAccount(w,r);if !ok{return};q:=strings.TrimSpace(r.URL.Query().Get("q"));if len(q)<2||len(q)>32{writeAuthJSON(w,200,[]authAccount{});return};rows,err:=a.db.Query("SELECT id,username FROM users WHERE username ILIKE $1 AND id<>$2 ORDER BY username LIMIT 20",q+"%",u.ID);if err!=nil{writeAuthJSON(w,500,map[string]string{"error":"could not search users"});return};defer rows.Close();out:=[]authAccount{};for rows.Next(){var item authAccount;if rows.Scan(&item.ID,&item.Username)==nil{out=append(out,item)}};writeAuthJSON(w,200,out)})
