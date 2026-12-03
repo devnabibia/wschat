@@ -9,7 +9,8 @@ A lightweight real-time chat and pub/sub server built with **Go, WebSockets, and
 - Online presence with multi-tab/device tracking and reconnect debounce
 - Automatic client reconnection with exponential backoff and jitter
 - Typed TypeScript SDK with unit tests
-- Responsive browser demo embedded in the Go server
+- Responsive account interface with registration, sign-in, user search, private chats, and message history
+- Live private-message delivery over authenticated WebSocket subscriptions
 - Sharded topic fan-out and bounded per-client send queues
 - Health and operational stats endpoints
 - Graceful shutdown, Docker image, Render Blueprint, and CI workflow
@@ -22,7 +23,7 @@ Requirements: Go 1.22 or newer.
 go run .
 ```
 
-Open [http://localhost:8080](http://localhost:8080) in two browser tabs. Use a username containing 2-32 letters, numbers, or underscores, connect to the same room, and exchange messages.
+Open [http://localhost:8080](http://localhost:8080). Without `DATABASE_URL`, the original anonymous room-chat transport is available for SDK/demo testing, while account registration and private chats are disabled. To use the account-based interface, configure PostgreSQL as described below.
 
 Change the port:
 
@@ -34,7 +35,7 @@ The server also reads the `PORT` environment variable (useful on Render and othe
 
 ## Accounts (PostgreSQL required)
 
-Set `DATABASE_URL` to a PostgreSQL connection string before starting the server. On startup, WSChat creates the account and session tables. The account API provides:
+Set `DATABASE_URL` to a PostgreSQL connection string before starting the server. On startup, WSChat creates the account, session, conversation, membership, and message tables. The account API provides:
 
 - `POST /api/register` with `{"username":"alice","password":"at-least-10-chars"}`
 - `POST /api/login` with the same fields
@@ -48,7 +49,7 @@ Set `DATABASE_URL` to a PostgreSQL connection string before starting the server.
 
 Passwords are stored as PBKDF2-HMAC-SHA256 hashes with per-user random salts. Login issues a random, server-side session token in an HttpOnly, Secure, SameSite cookie. When `DATABASE_URL` is configured, the WebSocket endpoint requires that authenticated cookie and ignores the supplied `user` query parameter. Without a database, the original anonymous demo remains available and account endpoints return 503.
 
-The server automatically creates the account, session, conversation, membership, and message tables at startup. Private-conversation and persistent message-history APIs are available. Only conversation members can read or send messages. Message endpoints currently persist messages over HTTP; the browser interface and WebSocket live-delivery integration are the next implementation steps.
+The server automatically creates the account, session, conversation, membership, and message tables at startup. The browser interface uses these APIs for account management, private conversations, and persistent message history. New messages are broadcast over authenticated WebSocket topics (`dm:{id}`); only conversation members may subscribe, read, or send. The browser keeps a low-frequency HTTP sync as a fallback if the live connection drops.
 
 ## HTTP endpoints
 
@@ -135,4 +136,4 @@ GitHub Actions runs the Go and TypeScript checks on pushes and pull requests.
 
 ## Important production limitations
 
-The browser demo still presents the original public room-chat experience; it does not yet provide the account and private-conversation workflows. Private messages are persisted by the authenticated HTTP API, but are not yet delivered live over WebSockets. The service does not provide end-to-end encryption. Before public production use, add login throttling, abuse/reporting controls, account recovery, automated database integration tests, and a documented retention/deletion policy. Do not treat server-side TLS or password hashing as end-to-end encryption.
+The account interface requires a persistent PostgreSQL database; without `DATABASE_URL`, account routes intentionally return 503. The service does not provide end-to-end encryption. Before public production use, add login throttling, abuse/reporting controls, account recovery, automated database integration tests, and a documented retention/deletion policy. Do not treat server-side TLS or password hashing as end-to-end encryption.
