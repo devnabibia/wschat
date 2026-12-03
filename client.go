@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"log"
+	"regexp"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -23,6 +24,7 @@ var (
 	activeConns    atomic.Int64
 	droppedSlow    atomic.Int64
 	messagesFanned atomic.Int64
+	validTopic     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$`)
 )
 
 type Client struct {
@@ -31,8 +33,8 @@ type Client struct {
 	hub  *Hub
 	pres *Presence
 
-	send chan []byte   // never closed; writePump exits via done
-	done chan struct{} // closed once on Close()
+	send chan []byte
+	done chan struct{}
 	once sync.Once
 
 	mu     sync.Mutex
@@ -41,19 +43,20 @@ type Client struct {
 
 func NewClient(user string, conn *websocket.Conn, hub *Hub, pres *Presence) *Client {
 	return &Client{
-		user:   user,
-		conn:   conn,
-		hub:    hub,
-		pres:   pres,
-		send:   make(chan []byte, sendBuffer),
-		done:   make(chan struct{}),
+		user: user, conn: conn, hub: hub, pres: pres,
+		send: make(chan []byte, sendBuffer),
+		done: make(chan struct{}),
 		topics: make(map[string]struct{}),
 	}
 }
 
-// Enqueue is non-blocking. A client that can't keep up is disconnected
-// rather than allowed to stall the publisher (slow-consumer policy).
+// Enqueue never blocks a publisher. Slow consumers are disconnected.
 func (c *Client) Enqueue(msg []byte) {
+	select {
+	case <-c.done:
+		return
+	default:
+	}
 	select {
 	case c.send <- msg:
 		messagesFanned.Add(1)
@@ -67,7 +70,7 @@ func (c *Client) Enqueue(msg []byte) {
 func (c *Client) Close() {
 	c.once.Do(func() {
 		close(c.done)
-		c.conn.Close()
+		_ = c.conn.Close()
 	})
 }
 
@@ -75,14 +78,12 @@ func (c *Client) Run() {
 	activeConns.Add(1)
 	c.hub.clients.Store(c, struct{}{})
 	c.pres.Join(c.user)
-
 	go c.writePump()
-	c.readPump() // blocks until the connection dies
+	c.readPump()
 
-	// cleanup
 	c.mu.Lock()
-	for t := range c.topics {
-		c.hub.Unsubscribe(c, t)
+	for topic := range c.topics {
+		c.hub.Unsubscribe(c, topic)
 	}
 	c.topics = nil
 	c.mu.Unlock()
@@ -94,7 +95,7 @@ func (c *Client) Run() {
 
 func (c *Client) readPump() {
 	c.conn.SetReadLimit(maxMessageSize)
-	c.conn.SetReadDeadline(time.Now().Add(pongWait))
+	_ = c.conn.SetReadDeadline(time.Now().Add(pongWait))
 	c.conn.SetPongHandler(func(string) error {
 		return c.conn.SetReadDeadline(time.Now().Add(pongWait))
 	})
@@ -104,8 +105,7 @@ func (c *Client) readPump() {
 		if err != nil {
 			return
 		}
-		// any inbound traffic also proves liveness
-		c.conn.SetReadDeadline(time.Now().Add(pongWait))
+		_ = c.conn.SetReadDeadline(time.Now().Add(pongWait))
 
 		var in Inbound
 		if err := json.Unmarshal(raw, &in); err != nil {
@@ -117,19 +117,20 @@ func (c *Client) readPump() {
 }
 
 func (c *Client) handle(in Inbound) {
+	if in.Type != "who" && !validTopic.MatchString(in.Topic) {
+		c.reply("error", in.Topic, "topic must be 1-64 letters, numbers, or . _ : -")
+		return
+	}
+
 	switch in.Type {
 	case "subscribe":
-		if in.Topic == "" {
-			c.reply("error", "", "topic required")
-			return
-		}
 		c.mu.Lock()
-		if c.topics == nil || len(c.topics) >= maxTopics {
+		_, already := c.topics[in.Topic]
+		if c.topics == nil || (!already && len(c.topics) >= maxTopics) {
 			c.mu.Unlock()
 			c.reply("error", in.Topic, "too many topics")
 			return
 		}
-		_, already := c.topics[in.Topic]
 		c.topics[in.Topic] = struct{}{}
 		c.mu.Unlock()
 		if !already {
@@ -155,7 +156,10 @@ func (c *Client) handle(in Inbound) {
 			c.reply("error", in.Topic, "subscribe first")
 			return
 		}
-		// Serialize ONCE, share the same []byte with every subscriber.
+		if len(in.Data) == 0 || len(in.Data) > maxMessageSize {
+			c.reply("error", in.Topic, "message data is required and must be under 4 KB")
+			return
+		}
 		msg := mustMarshal(Outbound{
 			Type: "message", Topic: in.Topic, From: c.user,
 			Data: in.Data, TS: time.Now().UnixMilli(),
@@ -172,8 +176,8 @@ func (c *Client) handle(in Inbound) {
 	}
 }
 
-func (c *Client) reply(typ, topic, text string) {
-	c.Enqueue(mustMarshal(Outbound{Type: typ, Topic: topic, Data: mustMarshal(text)}))
+func (c *Client) reply(typ, topic, message string) {
+	c.Enqueue(mustMarshal(Outbound{Type: typ, Topic: topic, Data: mustMarshal(message)}))
 }
 
 func (c *Client) writePump() {
@@ -184,12 +188,12 @@ func (c *Client) writePump() {
 	for {
 		select {
 		case msg := <-c.send:
-			c.conn.SetWriteDeadline(time.Now().Add(writeWait))
+			_ = c.conn.SetWriteDeadline(time.Now().Add(writeWait))
 			if err := c.conn.WriteMessage(websocket.TextMessage, msg); err != nil {
 				return
 			}
 		case <-ticker.C:
-			c.conn.SetWriteDeadline(time.Now().Add(writeWait))
+			_ = c.conn.SetWriteDeadline(time.Now().Add(writeWait))
 			if err := c.conn.WriteMessage(websocket.PingMessage, nil); err != nil {
 				return
 			}
