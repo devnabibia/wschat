@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestValidUser(t *testing.T) {
 	tests := []struct {
@@ -9,7 +12,7 @@ func TestValidUser(t *testing.T) {
 	}{
 		{"dennis_01", true},
 		{"ab", true},
-		{"A".repeat, false},
+		{strings.Repeat("a", 33), false},
 		{"has space", false},
 		{"x", false},
 		{"user-name", false},
