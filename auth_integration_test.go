@@ -8,7 +8,9 @@ import (
  "net/http/cookiejar"
  "net/http/httptest"
  "os"
+ "strconv"
  "testing"
+)
 
 func TestPrivateMessagingHTTPFlow(t *testing.T) {
  dsn := os.Getenv("TEST_DATABASE_URL")
@@ -70,7 +72,7 @@ func TestPrivateMessagingHTTPFlow(t *testing.T) {
  if err := json.Unmarshal(body, &conversation); err != nil { t.Fatal(err) }
  if conversation.ID < 1 { t.Fatalf("invalid conversation id: %d", conversation.ID) }
 
- response, body = request(alice, http.MethodPost, "/api/conversations/"+strconvFormat(conversation.ID)+"/messages", map[string]string{"body": "hello bob"})
+ response, body = request(alice, http.MethodPost, "/api/conversations/"+strconv.FormatInt(conversation.ID, 10)+"/messages", map[string]string{"body": "hello bob"})
  if response.StatusCode != http.StatusCreated { t.Fatalf("send message status: %d body=%s", response.StatusCode, body) }
 
  response, body = request(bob, http.MethodGet, "/api/conversations", nil)
@@ -92,11 +94,3 @@ func TestPrivateMessagingHTTPFlow(t *testing.T) {
  if response.StatusCode != http.StatusNotFound { t.Fatalf("non-member send status = %d, want 404; body=%s", response.StatusCode, body) }
 }
 
-func strconvFormat(value int64) string {
- const digits = "0123456789"
- if value == 0 { return "0" }
- var buffer [20]byte
- index := len(buffer)
- for value > 0 { index--; buffer[index] = digits[value%10]; value /= 10 }
- return string(buffer[index:])
-}
