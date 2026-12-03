@@ -40,10 +40,15 @@ Set `DATABASE_URL` to a PostgreSQL connection string before starting the server.
 - `POST /api/login` with the same fields
 - `GET /api/me` to inspect the authenticated account
 - `POST /api/logout` to revoke the current session
+- `GET /api/users?q=al` to search usernames (authenticated)
+- `GET /api/conversations` to list your private conversations
+- `POST /api/conversations` with `{"username":"bob"}` to create or reuse a one-to-one conversation
+- `GET /api/conversations/{id}/messages` to load the latest 100 messages
+- `POST /api/conversations/{id}/messages` with `{"body":"Hello"}` to save a private message
 
 Passwords are stored as PBKDF2-HMAC-SHA256 hashes with per-user random salts. Login issues a random, server-side session token in an HttpOnly, Secure, SameSite cookie. When `DATABASE_URL` is configured, the WebSocket endpoint requires that authenticated cookie and ignores the supplied `user` query parameter. Without a database, the original anonymous demo remains available and account endpoints return 503.
 
-The SQL schema for the next persistent-conversation phase is in `migrations/001_accounts_and_messaging.sql`; direct-message and message-history HTTP handlers are not yet wired up.
+The server automatically creates the account, session, conversation, membership, and message tables at startup. Private-conversation and persistent message-history APIs are available. Only conversation members can read or send messages. Message endpoints currently persist messages over HTTP; the browser interface and WebSocket live-delivery integration are the next implementation steps.
 
 ## HTTP endpoints
 
@@ -130,6 +135,4 @@ GitHub Actions runs the Go and TypeScript checks on pushes and pull requests.
 
 ## Important production limitations
 
-This repository is a real-time chat transport and demonstration, **not yet a complete account-based messaging product**. The current username is a display identity supplied by the connecting client; there is no registration, password authentication, user-owned account, message history, database persistence, private direct-message authorization, or end-to-end encryption. Do not use it to transmit sensitive information or expose it as a private messaging service until those features are implemented.
-
-The current deployment is suitable for demonstrating live room messaging. A production multi-user service should add authenticated sessions, persistent storage, rate limits, abuse controls, and a deliberate data-retention policy.
+The browser demo still presents the original public room-chat experience; it does not yet provide the account and private-conversation workflows. Private messages are persisted by the authenticated HTTP API, but are not yet delivered live over WebSockets. The service does not provide end-to-end encryption. Before public production use, add login throttling, abuse/reporting controls, account recovery, automated database integration tests, and a documented retention/deletion policy. Do not treat server-side TLS or password hashing as end-to-end encryption.
