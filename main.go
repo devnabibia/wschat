@@ -10,6 +10,7 @@ import (
 	"net/http"
 	_ "net/http/pprof"
 	"net/url"
+ "database/sql"
 	"os"
 	"os/signal"
 	"regexp"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+ _ "github.com/lib/pq"
 )
 
 // The browser demo (HTML + compiled TypeScript client) lives inside the binary.
@@ -51,12 +53,23 @@ func main() {
 	addr := flag.String("addr", defaultAddr, "listen address")
 	flag.Parse()
 
+	var auth *authServer
+	if dsn := os.Getenv("DATABASE_URL"); dsn != "" {
+		db, err := sql.Open("postgres", dsn)
+		if err != nil { log.Fatal(err) }
+		db.SetMaxOpenConns(20); db.SetMaxIdleConns(5); db.SetConnMaxLifetime(30*time.Minute)
+		if err = db.Ping(); err != nil { log.Fatalf("database connection: %v", err) }
+		auth = &authServer{db: db}
+		if err = auth.migrate(); err != nil { log.Fatalf("database migration: %v", err) }
+		defer db.Close()
+	} else { log.Println("DATABASE_URL not set: account APIs are disabled") }
 	hub := NewHub()
 	pres := NewPresence(hub)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/ws", func(w http.ResponseWriter, r *http.Request) {
 		user := strings.TrimSpace(r.URL.Query().Get("user"))
+		if auth != nil { u, err := auth.currentAccount(r); if err != nil { http.Error(w, "authentication required", http.StatusUnauthorized); return }; user = u.Username }
 		if !validUser.MatchString(user) {
 			http.Error(w, "user must be 2-32 letters, numbers, or underscores", http.StatusUnauthorized)
 			return
@@ -67,6 +80,7 @@ func main() {
 		}
 		NewClient(user, conn, hub, pres).Run()
 	})
+	if auth != nil { auth.routes(mux) } else { mux.HandleFunc("/api/", func(w http.ResponseWriter,r *http.Request){http.Error(w,"account service requires DATABASE_URL",http.StatusServiceUnavailable)}) }
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.WriteHeader(http.StatusOK)
