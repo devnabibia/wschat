@@ -1,123 +1,166 @@
-// Browser demo built on the ChatClient SDK. Compiled to ../web/js/ and
-// embedded into the Go binary, so `go run .` needs no Node toolchain.
-import { ChatClient } from "./client.js";
-const DEFAULT_USER = "nabibia";
 const $ = (id) => document.getElementById(id);
-const wsURL = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`;
-let client = null;
-let me = "";
-let room = "";
-const online = new Set();
-// NOTE: remote data is only ever put in via textContent, never as HTML.
-function pushToLog(el) {
-    const log = $("log");
-    log.appendChild(el);
-    log.scrollTop = log.scrollHeight;
+let mode = "login";
+let account = null;
+let conversations = [];
+let activeConversation = null;
+let lastMessageID = 0;
+let messagePoll = null;
+let conversationPoll = null;
+let toastTimer = null;
+
+async function api(path, options = {}) {
+  const response = await fetch(path, { credentials: "same-origin", ...options, headers: { ...(options.body ? { "Content-Type": "application/json" } : {}), ...(options.headers || {}) } });
+  const raw = await response.text();
+  let data = {};
+  try { data = raw ? JSON.parse(raw) : {}; } catch { data = { error: raw || "Unexpected server response" }; }
+  if (!response.ok) throw new Error(data.error || "Request failed (" + response.status + ")");
+  return data;
 }
-function addLine(text, cls) {
-    const div = document.createElement("div");
-    div.className = `note ${cls}`;
-    div.textContent = text;
-    pushToLog(div);
+function setVisible(id, visible) { $(id).classList.toggle("hidden", !visible); }
+function notify(message) {
+  const el = $("toast"); el.textContent = message; setVisible("toast", true);
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => setVisible("toast", false), 2800);
 }
-function addMessage(from, ts, text) {
-    const mine = from === me;
-    const wrap = document.createElement("div");
-    wrap.className = mine ? "msg me" : "msg";
-    const meta = document.createElement("div");
-    meta.className = "meta";
-    const time = new Date(ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-    meta.textContent = `${mine ? "You" : from} · ${time}`;
-    const body = document.createElement("div");
-    body.className = "body";
-    body.textContent = text;
-    wrap.append(meta, body);
-    pushToLog(wrap);
+function showAuthError(message) { $("auth-error").textContent = message || ""; }
+function setMode(next) {
+  mode = next;
+  const registering = mode === "register";
+  $("auth-title").textContent = registering ? "Create your account" : "Welcome back";
+  $("auth-subtitle").textContent = registering ? "Choose a username and password to get started." : "Sign in to continue your conversations.";
+  $("auth-submit").textContent = registering ? "Create account" : "Sign in";
+  $("switch-copy").textContent = registering ? "Already have an account?" : "New to WSChat?";
+  $("switch-mode").textContent = registering ? "Sign in" : "Create an account";
+  $("password").setAttribute("autocomplete", registering ? "new-password" : "current-password");
+  showAuthError("");
 }
-function hue(name) {
-    let h = 0;
-    for (const ch of name)
-        h = (h * 31 + ch.charCodeAt(0)) % 360;
-    return h;
+function stopPolling() { clearInterval(messagePoll); clearInterval(conversationPoll); messagePoll = null; conversationPoll = null; }
+function showApp(user) {
+  account = user;
+  setVisible("auth-view", false); setVisible("app-view", true); setVisible("logout", true);
+  $("account-label").textContent = "Signed in as @" + user.username;
+  $("username").value = ""; $("password").value = "";
+  void loadConversations();
+  stopPolling();
+  conversationPoll = setInterval(() => void loadConversations(true), 12000);
 }
-function renderOnline() {
-    const items = [...online].sort().map((u) => {
-        const li = document.createElement("li");
-        const av = document.createElement("span");
-        av.className = "avatar";
-        av.textContent = (u[0] ?? "?").toUpperCase();
-        av.style.setProperty("--h", String(hue(u)));
-        const name = document.createElement("span");
-        name.className = "name";
-        name.textContent = u;
-        li.append(av, name);
-        if (u === me) {
-            const you = document.createElement("span");
-            you.className = "you";
-            you.textContent = "you";
-            li.append(you);
-        }
-        return li;
-    });
-    $("online").replaceChildren(...items);
-    $("count").textContent = String(online.size);
+async function checkSession() {
+  try { const user = await api("/api/me"); showApp(user); }
+  catch { setVisible("auth-view", true); setVisible("app-view", false); setVisible("logout", false); }
 }
-function setStatus(text, state) {
-    $("status").textContent = text;
-    $("status").dataset.state = state;
-}
-async function connect() {
-    client?.close();
-    online.clear();
-    renderOnline();
-    $("log").replaceChildren();
-    me = $("user").value.trim() || DEFAULT_USER;
-    room = $("room").value.trim() || "general";
-    $("roomname").textContent = `# ${room}`;
-    const c = new ChatClient({ url: wsURL, user: me });
-    client = c;
-    setStatus("connecting…", "warn");
-    c.on("reconnecting", (n, ms) => setStatus(`reconnecting (#${n}) in ${ms}ms`, "warn"));
-    c.on("close", () => setStatus("disconnected", "down"));
-    c.on("error", (e) => addLine(`! ${e.data}`, "err"));
-    c.on("open", async () => {
-        setStatus(`connected as ${me}`, "up");
-        try {
-            online.clear(); // resync after (re)connect: we may have missed events
-            (await c.who()).forEach((u) => online.add(u));
-            renderOnline();
-        }
-        catch {
-            /* ignore */
-        }
-    });
-    c.subscribe(room, (m) => addMessage(m.from, m.ts, String(m.data)));
-    c.onPresence((p) => {
-        if (p.data === "online")
-            online.add(p.from);
-        else
-            online.delete(p.from);
-        renderOnline();
-        addLine(`${p.from} went ${p.data}`, "sys");
-    });
-    await c.connect();
-    $("msg").focus();
-}
-function send() {
-    const input = $("msg");
-    const text = input.value.trim();
-    if (!text || !client)
-        return;
-    if (client.publish(room, text))
-        input.value = "";
-    else
-        addLine("not connected, message not sent", "err");
-}
-$("user").value = DEFAULT_USER;
-$("connect").addEventListener("click", () => void connect());
-$("send").addEventListener("click", send);
-$("msg").addEventListener("keydown", (e) => {
-    if (e.key === "Enter")
-        send();
+$("switch-mode").addEventListener("click", () => setMode(mode === "login" ? "register" : "login"));
+$("auth-form").addEventListener("submit", async (event) => {
+  event.preventDefault(); showAuthError("");
+  const username = $("username").value.trim();
+  const password = $("password").value;
+  if (!/^[A-Za-z0-9_]{2,32}$/.test(username)) { showAuthError("Use 2–32 letters, numbers, or underscores for your username."); return; }
+  if (password.length < 10 || password.length > 128) { showAuthError("Your password must be 10–128 characters."); return; }
+  const button = $("auth-submit"); button.disabled = true;
+  try {
+    const user = await api(mode === "register" ? "/api/register" : "/api/login", { method: "POST", body: JSON.stringify({ username, password }) });
+    showApp(user);
+  } catch (error) { showAuthError(error.message); }
+  finally { button.disabled = false; }
 });
-void connect();
+$("logout").addEventListener("click", async () => {
+  stopPolling();
+  try { await api("/api/logout", { method: "POST" }); } catch { /* local sign-out still clears the view */ }
+  account = null; conversations = []; activeConversation = null; lastMessageID = 0;
+  setVisible("app-view", false); setVisible("auth-view", true); setVisible("logout", false);
+  $("conversation-list").replaceChildren(); $("messages").replaceChildren(); setMode("login");
+});
+function renderConversations() {
+  const list = $("conversation-list"); list.replaceChildren();
+  $("conversation-count").textContent = conversations.length + (conversations.length === 1 ? " chat" : " chats");
+  if (!conversations.length) { const empty = document.createElement("p"); empty.className = "empty"; empty.textContent = "No conversations yet. Search for a username above to start one."; list.append(empty); return; }
+  for (const conversation of conversations) {
+    const button = document.createElement("button"); button.type = "button"; button.className = "conversation" + (activeConversation?.id === conversation.id ? " active" : "");
+    const avatar = document.createElement("span"); avatar.className = "avatar"; avatar.textContent = (conversation.username || "?").slice(0, 1).toUpperCase();
+    const copy = document.createElement("span"); copy.className = "conv-copy";
+    const name = document.createElement("span"); name.className = "conv-name"; name.textContent = "@" + conversation.username;
+    const last = document.createElement("span"); last.className = "conv-last"; last.textContent = conversation.last_message || "Start a conversation";
+    copy.append(name, last); button.append(avatar, copy); button.addEventListener("click", () => void selectConversation(conversation)); list.append(button);
+  }
+}
+async function loadConversations(silent = false) {
+  try {
+    conversations = await api("/api/conversations"); renderConversations();
+    if (activeConversation) {
+      const current = conversations.find(c => c.id === activeConversation.id);
+      if (current) activeConversation = current;
+      else { activeConversation = null; lastMessageID = 0; stopPolling(); renderEmptyChat(); }
+    }
+  } catch (error) { if (!silent) notify(error.message); if (error.message === "authentication required") await checkSession(); }
+}
+function renderEmptyChat() {
+  $("chat-title").textContent = "Choose a conversation"; $("chat-subtitle").textContent = "Select a person or start a new chat.";
+  $("messages").replaceChildren(); const empty = document.createElement("div"); empty.className = "empty"; empty.textContent = "Your private conversations live here. Search for a username to start chatting."; $("messages").append(empty); setVisible("composer", false);
+}
+async function selectConversation(conversation) {
+  activeConversation = conversation; lastMessageID = 0; renderConversations();
+  $("chat-title").textContent = "@" + conversation.username; $("chat-subtitle").textContent = "Private conversation";
+  $("messages").replaceChildren(); const loading = document.createElement("div"); loading.className = "empty"; loading.textContent = "Loading messages…"; $("messages").append(loading);
+  setVisible("composer", true); stopPolling();
+  await loadMessages();
+  messagePoll = setInterval(() => void loadMessages(true), 3500);
+  $("message-input").focus();
+}
+function renderMessages(items, preserveScroll = false) {
+  const box = $("messages"); const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 100;
+  box.replaceChildren();
+  if (!items.length) { const empty = document.createElement("div"); empty.className = "empty"; empty.textContent = "No messages yet. Say hello to @" + activeConversation.username + "."; box.append(empty); return; }
+  for (const message of items) {
+    const wrap = document.createElement("div"); wrap.className = "bubble" + (message.sender_id === account.id ? " mine" : "");
+    const meta = document.createElement("div"); meta.className = "who";
+    const when = new Date(message.created_at); const time = Number.isNaN(when.getTime()) ? "" : when.toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+    meta.textContent = (message.sender_id === account.id ? "You" : "@" + message.sender) + (time ? " · " + time : "");
+    const body = document.createElement("div"); body.className = "body"; body.textContent = message.body;
+    wrap.append(meta, body); box.append(wrap);
+  }
+  if (!preserveScroll || nearBottom) box.scrollTop = box.scrollHeight;
+}
+async function loadMessages(silent = false) {
+  if (!activeConversation) return;
+  const id = activeConversation.id;
+  try {
+    const items = await api("/api/conversations/" + encodeURIComponent(id) + "/messages");
+    if (!activeConversation || activeConversation.id !== id) return;
+    const newest = items.length ? items[items.length - 1].id : 0;
+    if (newest !== lastMessageID || !silent) { renderMessages(items, silent); lastMessageID = newest; $("sync-state").textContent = "Synced"; }
+  } catch (error) { if (!silent) notify(error.message); $("sync-state").textContent = "Unable to sync"; }
+}
+async function searchUsers() {
+  const query = $("search-user").value.trim(); $("user-results").replaceChildren();
+  if (query.length < 2) { notify("Enter at least 2 characters to search."); return; }
+  const button = $("search-button"); button.disabled = true;
+  try {
+    const users = await api("/api/users?q=" + encodeURIComponent(query));
+    const results = $("user-results");
+    if (!users.length) { const note = document.createElement("span"); note.className = "subtle"; note.textContent = "No matching users found."; results.append(note); return; }
+    for (const user of users) { const item = document.createElement("button"); item.type = "button"; item.className = "user-result"; item.textContent = "Start chat with @" + user.username; item.addEventListener("click", () => void startConversation(user.username)); results.append(item); }
+  } catch (error) { notify(error.message); }
+  finally { button.disabled = false; }
+}
+async function startConversation(username) {
+  try {
+    const result = await api("/api/conversations", { method: "POST", body: JSON.stringify({ username }) });
+    $("user-results").replaceChildren(); $("search-user").value = "";
+    await loadConversations();
+    let conversation = conversations.find(c => c.id === result.id);
+    if (!conversation) { conversation = { id: result.id, username, last_message: "" }; conversations.unshift(conversation); renderConversations(); }
+    await selectConversation(conversation);
+  } catch (error) { notify(error.message); }
+}
+$("search-button").addEventListener("click", () => void searchUsers());
+$("search-user").addEventListener("keydown", event => { if (event.key === "Enter") { event.preventDefault(); void searchUsers(); } });
+$("composer").addEventListener("submit", async event => {
+  event.preventDefault(); if (!activeConversation) return;
+  const input = $("message-input"); const body = input.value.trim(); if (!body) return;
+  const button = $("send-button"); button.disabled = true;
+  try {
+    await api("/api/conversations/" + encodeURIComponent(activeConversation.id) + "/messages", { method: "POST", body: JSON.stringify({ body }) });
+    input.value = ""; await loadMessages(); await loadConversations(true); input.focus();
+  } catch (error) { notify(error.message); }
+  finally { button.disabled = false; }
+});
+setMode("login");
+void checkSession();
