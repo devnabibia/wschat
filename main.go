@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/signal"
 	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -65,20 +66,36 @@ func main() {
 	} else { log.Println("DATABASE_URL not set: account APIs are disabled") }
 	hub := NewHub()
 	pres := NewPresence(hub)
+	if auth != nil { auth.hub = hub }
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/ws", func(w http.ResponseWriter, r *http.Request) {
 		user := strings.TrimSpace(r.URL.Query().Get("user"))
-		if auth != nil { u, err := auth.currentAccount(r); if err != nil { http.Error(w, "authentication required", http.StatusUnauthorized); return }; user = u.Username }
+		var account authAccount
+		if auth != nil {
+			var err error
+			account, err = auth.currentAccount(r)
+			if err != nil { http.Error(w, "authentication required", http.StatusUnauthorized); return }
+			user = account.Username
+		}
 		if !validUser.MatchString(user) {
 			http.Error(w, "user must be 2-32 letters, numbers, or underscores", http.StatusUnauthorized)
 			return
 		}
 		conn, err := upgrader.Upgrade(w, r, nil)
-		if err != nil {
-			return
+		if err != nil { return }
+		client := NewClient(user, conn, hub, pres)
+		if auth != nil {
+			client.authorizeTopic = func(topic string) bool {
+				if !strings.HasPrefix(topic, "dm:") { return true }
+				id, parseErr := strconv.ParseInt(strings.TrimPrefix(topic, "dm:"), 10, 64)
+				if parseErr != nil || id < 1 { return false }
+				var member bool
+				queryErr := auth.db.QueryRow("SELECT EXISTS(SELECT 1 FROM conversation_members WHERE conversation_id=$1 AND user_id=$2)", id, account.ID).Scan(&member)
+				return queryErr == nil && member
+			}
 		}
-		NewClient(user, conn, hub, pres).Run()
+		client.Run()
 	})
 	if auth != nil { auth.routes(mux) } else { mux.HandleFunc("/api/", func(w http.ResponseWriter,r *http.Request){http.Error(w,"account service requires DATABASE_URL",http.StatusServiceUnavailable)}) }
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
