@@ -7,6 +7,9 @@ let lastMessageID = 0;
 let messagePoll = null;
 let conversationPoll = null;
 let toastTimer = null;
+let liveSocket = null;
+let liveRetry = null;
+let liveTopic = null;
 
 async function api(path, options = {}) {
   const response = await fetch(path, { credentials: "same-origin", ...options, headers: { ...(options.body ? { "Content-Type": "application/json" } : {}), ...(options.headers || {}) } });
@@ -39,6 +42,7 @@ function showApp(user) {
   setVisible("auth-view", false); setVisible("app-view", true); setVisible("logout", true);
   $("account-label").textContent = "Signed in as @" + user.username;
   $("username").value = ""; $("password").value = "";
+  connectLive();
   void loadConversations();
   stopPolling();
   conversationPoll = setInterval(() => void loadConversations(true), 12000);
@@ -63,11 +67,45 @@ $("auth-form").addEventListener("submit", async (event) => {
 });
 $("logout").addEventListener("click", async () => {
   stopPolling();
+  clearTimeout(liveRetry); liveRetry = null;
+  if (liveSocket) { liveSocket.onclose = null; liveSocket.close(); liveSocket = null; }
+  liveTopic = null;
   try { await api("/api/logout", { method: "POST" }); } catch { /* local sign-out still clears the view */ }
   account = null; conversations = []; activeConversation = null; lastMessageID = 0;
   setVisible("app-view", false); setVisible("auth-view", true); setVisible("logout", false);
   $("conversation-list").replaceChildren(); $("messages").replaceChildren(); setMode("login");
 });
+function connectLive() {
+  if (!account) return;
+  if (liveSocket && (liveSocket.readyState === WebSocket.OPEN || liveSocket.readyState === WebSocket.CONNECTING)) return;
+  const scheme = location.protocol === "https:" ? "wss:" : "ws:";
+  const socket = new WebSocket(scheme + "//" + location.host + "/ws");
+  liveSocket = socket;
+  socket.addEventListener("open", () => {
+    $("sync-state").textContent = "Live";
+    if (activeConversation) subscribeLive(activeConversation.id);
+  });
+  socket.addEventListener("message", event => {
+    let message;
+    try { message = JSON.parse(event.data); } catch { return; }
+    if (message.type === "message" && activeConversation && message.topic === "dm:" + activeConversation.id) {
+      void loadMessages(true); void loadConversations(true);
+    }
+  });
+  socket.addEventListener("close", () => {
+    if (liveSocket !== socket || !account) return;
+    $("sync-state").textContent = "Reconnecting…";
+    liveRetry = setTimeout(() => { liveSocket = null; connectLive(); }, 1800);
+  });
+  socket.addEventListener("error", () => { $("sync-state").textContent = "Reconnecting…"; });
+}
+function subscribeLive(id) {
+  if (!liveSocket || liveSocket.readyState !== WebSocket.OPEN) return;
+  const next = "dm:" + id;
+  if (liveTopic && liveTopic !== next) liveSocket.send(JSON.stringify({ type: "unsubscribe", topic: liveTopic }));
+  liveTopic = next;
+  liveSocket.send(JSON.stringify({ type: "subscribe", topic: next }));
+}
 function renderConversations() {
   const list = $("conversation-list"); list.replaceChildren();
   $("conversation-count").textContent = conversations.length + (conversations.length === 1 ? " chat" : " chats");
@@ -97,6 +135,7 @@ function renderEmptyChat() {
 }
 async function selectConversation(conversation) {
   activeConversation = conversation; lastMessageID = 0; renderConversations();
+  subscribeLive(conversation.id);
   $("chat-title").textContent = "@" + conversation.username; $("chat-subtitle").textContent = "Private conversation";
   $("messages").replaceChildren(); const loading = document.createElement("div"); loading.className = "empty"; loading.textContent = "Loading messages…"; $("messages").append(loading);
   setVisible("composer", true); stopPolling();
