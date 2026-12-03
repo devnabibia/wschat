@@ -81,7 +81,7 @@ func TestPrivateMessagingHTTPFlow(t *testing.T) {
  if err := json.Unmarshal(body, &conversations); err != nil { t.Fatal(err) }
  if len(conversations) != 1 || conversations[0].LastMessage != "hello bob" { t.Fatalf("unexpected bob conversations: %#v", conversations) }
 
- path := "/api/conversations/"+strconvFormat(conversation.ID)+"/messages"
+ path := "/api/conversations/"+strconv.FormatInt(conversation.ID, 10)+"/messages"
  response, body = request(bob, http.MethodGet, path, nil)
  if response.StatusCode != http.StatusOK { t.Fatalf("bob message history status: %d body=%s", response.StatusCode, body) }
  var messages []chatMessage
