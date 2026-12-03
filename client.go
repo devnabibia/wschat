@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"log"
 	"regexp"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -32,6 +33,7 @@ type Client struct {
 	conn *websocket.Conn
 	hub  *Hub
 	pres *Presence
+	authorizeTopic func(string) bool
 
 	send chan []byte
 	done chan struct{}
@@ -124,6 +126,10 @@ func (c *Client) handle(in Inbound) {
 
 	switch in.Type {
 	case "subscribe":
+		if strings.HasPrefix(in.Topic, "dm:") && (c.authorizeTopic == nil || !c.authorizeTopic(in.Topic)) {
+			c.reply("error", in.Topic, "not a member of this conversation")
+			return
+		}
 		c.mu.Lock()
 		_, already := c.topics[in.Topic]
 		if c.topics == nil || (!already && len(c.topics) >= maxTopics) {
@@ -149,6 +155,10 @@ func (c *Client) handle(in Inbound) {
 		c.reply("ok", in.Topic, "unsubscribed")
 
 	case "publish":
+		if strings.HasPrefix(in.Topic, "dm:") {
+			c.reply("error", in.Topic, "private messages must be sent through the authenticated API")
+			return
+		}
 		c.mu.Lock()
 		_, ok := c.topics[in.Topic]
 		c.mu.Unlock()
