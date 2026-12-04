@@ -18,3 +18,39 @@ self.addEventListener("fetch", event => {
     return response;
   }).catch(() => caches.match(request).then(cached => cached || caches.match("/"))));
 });
+
+
+self.addEventListener("push", event => {
+  let payload = {};
+  try { payload = event.data ? event.data.json() : {}; }
+  catch { payload = { body: event.data ? event.data.text() : "You have a new message." }; }
+  const title = typeof payload.title === "string" ? payload.title : "WSChat";
+  const options = {
+    body: typeof payload.body === "string" ? payload.body : "You have a new notification.",
+    icon: "/icons/wschat.svg",
+    badge: "/icons/wschat.svg",
+    data: { url: typeof payload.url === "string" ? payload.url : "/" },
+    tag: typeof payload.tag === "string" ? payload.tag : "wschat-message"
+  };
+  event.waitUntil(self.registration.showNotification(title, options));
+});
+
+self.addEventListener("notificationclick", event => {
+  event.notification.close();
+  event.waitUntil((async () => {
+    let target = "/";
+    try {
+      const candidate = new URL(event.notification.data && event.notification.data.url || "/", self.location.origin);
+      if (candidate.origin === self.location.origin) target = candidate.href;
+    } catch {}
+    const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    for (const client of windows) {
+      if (client.url.startsWith(self.location.origin) && "focus" in client) {
+        await client.focus();
+        if ("navigate" in client) await client.navigate(target);
+        return;
+      }
+    }
+    if (self.clients.openWindow) await self.clients.openWindow(target);
+  })());
+});
