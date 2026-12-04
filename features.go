@@ -172,7 +172,7 @@ func (a *authServer) featureRoutes(mux *http.ServeMux) {
 		for rows.Next() { var n notificationResponse; var conversationID sql.NullInt64; var payload []byte
 			if rows.Scan(&n.ID,&n.Kind,&n.Actor,&conversationID,&payload,&n.CreatedAt)==nil {
 				if conversationID.Valid { v:=conversationID.Int64; n.ConversationID=&v }
-				_ = decodeNotificationPayload(payload,&n.Payload)
+				decodeNotificationPayload(payload,&n.Payload)
 				out=append(out,n)
 			}
 		}
