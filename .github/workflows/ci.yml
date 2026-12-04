@@ -57,3 +57,4 @@ jobs:
       - run: npm test
       - run: npm run build:web
       - run: node --input-type=module --check < ../web/js/demo.js
+      - run: node --input-type=module --check < ../web/js/calls.js
