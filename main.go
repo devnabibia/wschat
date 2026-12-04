@@ -100,7 +100,28 @@ func main() {
 		}
 		client.Run()
 	})
-	if auth != nil { auth.routes(mux); auth.featureRoutes(mux); auth.messageLifecycleRoutes(mux) } else { mux.HandleFunc("/api/", func(w http.ResponseWriter,r *http.Request){http.Error(w,"account service requires DATABASE_URL",http.StatusServiceUnavailable)}) }
+	if auth != nil {
+		auth.routes(mux)
+		auth.featureRoutes(mux)
+		auth.messageLifecycleRoutes(mux)
+		mux.HandleFunc("/api/ice-servers", func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet {
+				w.Header().Set("Allow", http.MethodGet)
+				http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
+			if _, ok := auth.requireAccount(w, r); !ok {
+				return
+			}
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(configuredICEServers(os.Getenv))
+		})
+	} else {
+		mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
+			http.Error(w, "account service requires DATABASE_URL", http.StatusServiceUnavailable)
+		})
+	}
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.WriteHeader(http.StatusOK)
