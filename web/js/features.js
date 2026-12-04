@@ -200,7 +200,10 @@ async function pollNotifications() {
       const detail = item.payload?.title || item.payload?.preview || (item.actor ? "@" + item.actor : "You have a new notification");
       if ("Notification" in window && Notification.permission === "granted" && document.hidden) {
         new Notification(title, {body:detail,tag:"wschat-" + item.id});
+      } else if (!document.hidden) {
+        notifyFeature(title + (item.actor ? " from @" + item.actor : "") + ": " + detail);
       }
+      await featureAPI("/api/notifications/" + item.id + "/read", {method:"POST"});
     }
     if (seenNotificationIDs.size > 500) seenNotificationIDs = new Set([...seenNotificationIDs].slice(-250));
   } catch { /* sign-out or a temporary network issue */ }
