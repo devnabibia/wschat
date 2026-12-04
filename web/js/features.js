@@ -246,6 +246,20 @@ async function watchFeatureSession() {
   try {
     featureAccount = await featureAPI("/api/profile");
     featureBar.classList.remove("hidden");
+    const accountLabel = document.getElementById("account-label");
+    if (accountLabel) {
+      accountLabel.replaceChildren();
+      if (featureAccount.avatar_url) {
+        const avatar = document.createElement("img");
+        avatar.src = featureAccount.avatar_url;
+        avatar.alt = "Your profile picture";
+        avatar.style.cssText = "width:26px;height:26px;border-radius:50%;object-fit:cover;vertical-align:middle;margin-right:7px";
+        accountLabel.append(avatar);
+      }
+      const label = document.createElement("span");
+      label.textContent = featureAccount.display_name || ("@" + featureAccount.username);
+      accountLabel.append(label);
+    }
     clearInterval(notificationPoll);
     await pollNotifications();
     notificationPoll = setInterval(pollNotifications, 12000);
