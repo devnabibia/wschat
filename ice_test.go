@@ -17,7 +17,7 @@ func TestConfiguredICEServers(t *testing.T) {
 	if !got.TURNEnabled || len(got.ICEServers) != 2 {
 		t.Fatalf("TURN config not enabled: %#v", got)
 	}
-	if got.ICEServers[1].Username != "user" || got.ICEServers[1].Credential != "secret" || len(got.ICEServers[1].URLs) != 1 {
+	if got.ICEServers[1].Username != "user" || got.ICEServers[1].Credential != "secret" || len(got.ICEServers[1].URLs) != 2 {
 		t.Fatalf("unexpected TURN server config: %#v", got.ICEServers[1])
 	}
 
