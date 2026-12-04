@@ -197,7 +197,7 @@ async function loadMessages(silent = false) {
     const items = await api("/api/conversations/" + encodeURIComponent(id) + "/messages");
     if (!activeConversation || activeConversation.id !== id) return;
     const newest = items.length ? items[items.length - 1].id : 0;
-    if (newest !== lastMessageID || !silent) { renderMessages(items, silent); lastMessageID = newest; $("sync-state").textContent = "Synced"; }
+    if (newest !== lastMessageID || !silent) { renderMessages(items, silent); lastMessageID = newest; $("sync-state").textContent = "Synced"; if (items.some(item => item.sender_id !== account.id)) { void api("/api/conversations/" + encodeURIComponent(id) + "/read", { method: "POST" }).catch(() => {}); } }
   } catch (error) { if (!silent) notify(error.message); $("sync-state").textContent = "Unable to sync"; }
 }
 async function searchUsers() {
