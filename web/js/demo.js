@@ -208,6 +208,7 @@ function renderMessages(items, preserveScroll = false) {
 async function loadAttachments(conversationID) {
   const box = $("messages");
   try {
+    box.querySelectorAll(".attachment-link").forEach(link => link.remove());
     const files = await api("/api/conversations/" + encodeURIComponent(conversationID) + "/attachments");
     if (!activeConversation || activeConversation.id !== conversationID) return;
     for (const file of files) {
