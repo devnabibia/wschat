@@ -5,7 +5,6 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"fmt"
 	"io"
@@ -130,7 +129,7 @@ func (s *s3Storage) signedRequest(method, objectKey, contentType string, body []
 func allowedAttachmentType(contentType string) bool {
 	switch contentType {
 	case "image/jpeg", "image/png", "image/gif", "image/webp",
-		"application/pdf", "audio/mpeg", "audio/ogg", "audio/webm",
+		"application/pdf", "application/ogg", "audio/mpeg", "audio/ogg", "audio/webm",
 		"video/mp4", "video/webm":
 		return true
 	default:
@@ -304,4 +303,3 @@ func (a *authServer) mediaRoutes(mux *http.ServeMux) {
 	})
 }
 
-var _ = sql.ErrNoRows
