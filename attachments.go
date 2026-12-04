@@ -90,7 +90,7 @@ func hmacSHA256(key []byte, value string) []byte {
 
 func (s *s3Storage) signedRequest(method, objectKey, contentType string, body []byte) (*http.Response, error) {
 	u := *s.endpoint
-	keyPath := path.Join(strings.TrimSuffix(u.Path, "/"), s.bucket, objectKey)
+	keyPath := path.Join("/", strings.TrimSuffix(u.Path, "/"), s.bucket, objectKey)
 	u.Path = keyPath
 	u.RawPath = ""
 	payloadHash := sha256Hex(body)
