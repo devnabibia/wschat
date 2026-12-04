@@ -224,7 +224,7 @@ async function openGroupChat(group) {
   });
   await refresh();
   clearInterval(groupPoll);
-  groupPoll = setInterval(refresh, 30000);
+  groupPoll = setInterval(refresh, 1000);
 }
 
 async function pollNotifications() {
