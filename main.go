@@ -64,6 +64,7 @@ func main() {
 		if err = auth.migrate(); err != nil { log.Fatalf("database migration: %v", err) }
 		if err = auth.migrateFeatures(); err != nil { log.Fatalf("social features migration: %v", err) }
 		if err = auth.migrateMessagingLifecycle(); err != nil { log.Fatalf("message lifecycle migration: %v", err) }
+		if err = auth.migrateMedia(); err != nil { log.Fatalf("media storage migration: %v", err) }
 		defer db.Close()
 	} else { log.Println("DATABASE_URL not set: account APIs are disabled") }
 	hub := NewHub()

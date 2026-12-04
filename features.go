@@ -85,6 +85,7 @@ func (a *authServer) migrateFeatures() error {
 }
 
 func (a *authServer) featureRoutes(mux *http.ServeMux) {
+	a.mediaRoutes(mux)
 	mux.HandleFunc("/api/profile", func(w http.ResponseWriter, r *http.Request) {
 		u, ok := a.requireAccount(w, r)
 		if !ok { return }
