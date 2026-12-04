@@ -257,10 +257,44 @@ function notifyFeature(message) {
 
 document.getElementById("profile-open")?.addEventListener("click", () => void loadProfilePanel());
 document.getElementById("groups-open")?.addEventListener("click", () => void loadGroupsPanel());
+function decodeVapidKey(value) {
+  const padded = value + "=".repeat((4 - value.length % 4) % 4);
+  const raw = atob(padded.replace(/-/g, "+").replace(/_/g, "/"));
+  return Uint8Array.from(raw, char => char.charCodeAt(0));
+}
+
 document.getElementById("notifications-enable")?.addEventListener("click", async () => {
-  if (!("Notification" in window)) { notifyFeature("This browser does not support notifications."); return; }
-  const permission = await Notification.requestPermission();
-  notifyFeature(permission === "granted" ? "Browser notifications enabled while WSChat is open." : "Notification permission was not granted.");
+  const button = document.getElementById("notifications-enable");
+  if (!("Notification" in window) || !("serviceWorker" in navigator) || !("PushManager" in window)) {
+    notifyFeature("This browser does not support background push notifications.");
+    return;
+  }
+  button.disabled = true;
+  try {
+    const permission = await Notification.requestPermission();
+    if (permission !== "granted") {
+      notifyFeature("Notification permission was not granted.");
+      return;
+    }
+    const config = await featureAPI("/api/push/key");
+    const registration = await navigator.serviceWorker.ready;
+    let subscription = await registration.pushManager.getSubscription();
+    if (!subscription) {
+      subscription = await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: decodeVapidKey(config.public_key)
+      });
+    }
+    await featureAPI("/api/push/subscription", {
+      method: "POST",
+      body: JSON.stringify(subscription)
+    });
+    notifyFeature("Background notification subscription saved on this account.");
+  } catch (error) {
+    notifyFeature(error.message || "Could not enable push notifications.");
+  } finally {
+    button.disabled = false;
+  }
 });
 document.getElementById("account-delete-open")?.addEventListener("click", () => {
   showFeature(`
