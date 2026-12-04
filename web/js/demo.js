@@ -205,6 +205,29 @@ function renderMessages(items, preserveScroll = false) {
   }
   if (!preserveScroll || nearBottom) box.scrollTop = box.scrollHeight;
 }
+async function loadAttachments(conversationID) {
+  const box = $("messages");
+  try {
+    const files = await api("/api/conversations/" + encodeURIComponent(conversationID) + "/attachments");
+    if (!activeConversation || activeConversation.id !== conversationID) return;
+    for (const file of files) {
+      const link = document.createElement("a");
+      link.className = "attachment-link";
+      link.href = "/api/attachments/" + encodeURIComponent(file.id);
+      link.textContent = "📎 " + file.filename + " · " + formatAttachmentSize(file.size);
+      link.target = "_blank";
+      link.rel = "noopener";
+      box.append(link);
+    }
+    if (files.length) box.scrollTop = box.scrollHeight;
+  } catch (error) { /* attachment listing is an optional part of the conversation */ }
+}
+function formatAttachmentSize(bytes) {
+  if (bytes < 1024) return bytes + " B";
+  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + " KB";
+  return (bytes / (1024 * 1024)).toFixed(1) + " MB";
+}
+
 async function loadMessages(silent = false) {
   if (!activeConversation) return;
   const id = activeConversation.id;
@@ -213,6 +236,7 @@ async function loadMessages(silent = false) {
     if (!activeConversation || activeConversation.id !== id) return;
     const newest = items.length ? items[items.length - 1].id : 0;
     if (newest !== lastMessageID || !silent) { renderMessages(items, silent); lastMessageID = newest; $("sync-state").textContent = "Synced"; if (items.some(item => item.sender_id !== account.id)) { void api("/api/conversations/" + encodeURIComponent(id) + "/read", { method: "POST" }).catch(() => {}); } }
+    await loadAttachments(id);
   } catch (error) { if (!silent) notify(error.message); $("sync-state").textContent = "Unable to sync"; }
 }
 async function searchUsers() {
@@ -249,5 +273,31 @@ $("composer").addEventListener("submit", async event => {
   } catch (error) { notify(error.message); }
   finally { button.disabled = false; }
 });
+
+$("attach-button").addEventListener("click", () => $("attachment-file").click());
+$("attachment-file").addEventListener("change", async () => {
+  const picker = $("attachment-file");
+  const file = picker.files && picker.files[0];
+  if (!file || !activeConversation) return;
+  if (file.size > 25 * 1024 * 1024) { notify("Files must be 25 MB or smaller."); picker.value = ""; return; }
+  const button = $("attach-button");
+  button.disabled = true;
+  button.textContent = "…";
+  try {
+    const form = new FormData();
+    form.append("file", file);
+    const response = await fetch("/api/conversations/" + encodeURIComponent(activeConversation.id) + "/attachments", {
+      method: "POST", credentials: "same-origin", body: form
+    });
+    const raw = await response.text();
+    let result = {};
+    try { result = raw ? JSON.parse(raw) : {}; } catch { result = {}; }
+    if (!response.ok) throw new Error(result.error || "Upload failed (" + response.status + ")");
+    await loadMessages();
+    notify("File uploaded.");
+  } catch (error) { notify(error.message); }
+  finally { picker.value = ""; button.disabled = false; button.textContent = "＋"; }
+});
+
 setMode("login");
 void checkSession();
