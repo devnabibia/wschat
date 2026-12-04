@@ -2,6 +2,7 @@ package main
 
 import (
 	"database/sql"
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -207,5 +208,5 @@ func (a *authServer) featureRoutes(mux *http.ServeMux) {
 
 func decodeNotificationPayload(raw []byte, out *map[string]any) {
 	*out=map[string]any{}
-	if len(raw)>0 { _ = jsonUnmarshal(raw,out) }
+	if len(raw)>0 { _ = json.Unmarshal(raw,out) }
 }
