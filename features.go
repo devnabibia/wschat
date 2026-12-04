@@ -2,6 +2,8 @@ package main
 
 import (
 	"database/sql"
+	"encoding/base64"
+	"os"
 	"encoding/json"
 	"net/http"
 	"net/url"
@@ -42,7 +44,17 @@ func (a *authServer) migrateFeatures() error {
 		ALTER TABLE conversations ADD COLUMN IF NOT EXISTS is_group BOOLEAN NOT NULL DEFAULT FALSE;
 		ALTER TABLE conversations ADD COLUMN IF NOT EXISTS created_by BIGINT REFERENCES users(id) ON DELETE SET NULL;
 		ALTER TABLE conversation_members ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'member';
-		CREATE TABLE IF NOT EXISTS notifications (
+		CREATE TABLE IF NOT EXISTS push_subscriptions (
+            id BIGSERIAL PRIMARY KEY,
+            user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            endpoint TEXT NOT NULL UNIQUE,
+            p256dh TEXT NOT NULL,
+            auth TEXT NOT NULL,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+        CREATE INDEX IF NOT EXISTS push_subscriptions_user_idx ON push_subscriptions(user_id);
+        		CREATE TABLE IF NOT EXISTS notifications (
 			id BIGSERIAL PRIMARY KEY,
 			user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
 			actor_id BIGINT REFERENCES users(id) ON DELETE SET NULL,
@@ -205,6 +217,51 @@ func (a *authServer) featureRoutes(mux *http.ServeMux) {
 		http.SetCookie(w,&http.Cookie{Name:sessionCookie,Value:"",Path:"/",HttpOnly:true,Secure:r.TLS!=nil||strings.EqualFold(r.Header.Get("X-Forwarded-Proto"),"https"),SameSite:http.SameSiteLaxMode,MaxAge:-1})
 		writeAuthJSON(w,200,map[string]bool{"ok":true})
 	})
+
+	mux.HandleFunc("/api/push/key", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet { http.Error(w, "method not allowed", http.StatusMethodNotAllowed); return }
+		if _, ok := a.requireAccount(w, r); !ok { return }
+		key := strings.TrimSpace(os.Getenv("VAPID_PUBLIC_KEY"))
+		if key == "" { writeAuthJSON(w, http.StatusServiceUnavailable, map[string]string{"error":"push notifications are not configured on the server"}); return }
+		writeAuthJSON(w, http.StatusOK, map[string]string{"public_key":key})
+	})
+
+	mux.HandleFunc("/api/push/subscription", func(w http.ResponseWriter, r *http.Request) {
+		u, ok := a.requireAccount(w, r); if !ok { return }
+		switch r.Method {
+		case http.MethodPost:
+			var in struct {
+				Endpoint string `json:"endpoint"`
+				Keys struct { P256DH string `json:"p256dh"`; Auth string `json:"auth"` } `json:"keys"`
+			}
+			if decodeJSON(w, r, &in) != nil { writeAuthJSON(w, 400, map[string]string{"error":"invalid push subscription"}); return }
+			endpoint, err := url.ParseRequestURI(in.Endpoint)
+			if err != nil || endpoint.Scheme != "https" || endpoint.Host == "" || len(in.Endpoint) > 2048 || len(in.Keys.P256DH) > 256 || len(in.Keys.Auth) > 128 {
+				writeAuthJSON(w, 400, map[string]string{"error":"invalid push subscription"}); return
+			}
+			p256, e1 := base64.RawURLEncoding.DecodeString(in.Keys.P256DH)
+			auth, e2 := base64.RawURLEncoding.DecodeString(in.Keys.Auth)
+			if e1 != nil || e2 != nil || len(p256) != 65 || len(auth) < 16 || len(auth) > 32 {
+				writeAuthJSON(w, 400, map[string]string{"error":"invalid push encryption keys"}); return
+			}
+			_, err = a.db.Exec(`INSERT INTO push_subscriptions(user_id,endpoint,p256dh,auth)
+				VALUES($1,$2,$3,$4) ON CONFLICT(endpoint) DO UPDATE SET
+				user_id=EXCLUDED.user_id,p256dh=EXCLUDED.p256dh,auth=EXCLUDED.auth,updated_at=NOW()`,
+				u.ID, in.Endpoint, in.Keys.P256DH, in.Keys.Auth)
+			if err != nil { writeAuthJSON(w, 500, map[string]string{"error":"could not save push subscription"}); return }
+			writeAuthJSON(w, 201, map[string]bool{"ok":true})
+		case http.MethodDelete:
+			var in struct { Endpoint string `json:"endpoint"` }
+			if decodeJSON(w, r, &in) != nil || in.Endpoint == "" { writeAuthJSON(w,400,map[string]string{"error":"subscription endpoint is required"}); return }
+			if _, err := a.db.Exec("DELETE FROM push_subscriptions WHERE user_id=$1 AND endpoint=$2",u.ID,in.Endpoint); err != nil {
+				writeAuthJSON(w,500,map[string]string{"error":"could not remove push subscription"}); return
+			}
+			writeAuthJSON(w,200,map[string]bool{"ok":true})
+		default:
+			http.Error(w,"method not allowed",http.StatusMethodNotAllowed)
+		}
+	})
+
 }
 
 func decodeNotificationPayload(raw []byte, out *map[string]any) {
