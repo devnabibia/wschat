@@ -109,6 +109,14 @@ func TestPrivateMessagingHTTPFlow(t *testing.T) {
  if response.StatusCode != http.StatusCreated { t.Fatalf("create group status: %d body=%s", response.StatusCode, body) }
  var group struct { ID int64 }
  if json.Unmarshal(body, &group) != nil || group.ID < 1 { t.Fatalf("invalid group response: %s", body) }
+
+ response, body = request(alice, http.MethodGet, "/api/conversations", nil)
+ if response.StatusCode != http.StatusOK { t.Fatalf("alice private conversation list status: %d body=%s", response.StatusCode, body) }
+ var privateConversations []conversationSummary
+ if err := json.Unmarshal(body, &privateConversations); err != nil { t.Fatal(err) }
+ if len(privateConversations) != 1 || privateConversations[0].ID != conversation.ID {
+  t.Fatalf("group chat leaked into private inbox: %#v", privateConversations)
+ }
  groupPath := "/api/conversations/" + strconv.FormatInt(group.ID, 10) + "/messages"
  response, body = request(alice, http.MethodPost, groupPath, map[string]string{"body":"hello team"})
  if response.StatusCode != http.StatusCreated { t.Fatalf("send group message status: %d body=%s", response.StatusCode, body) }
