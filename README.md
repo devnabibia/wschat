@@ -10,6 +10,10 @@ A lightweight real-time chat and pub/sub server built with **Go, WebSockets, and
 - Automatic client reconnection with exponential backoff and jitter
 - Typed TypeScript SDK with unit tests
 - Responsive account interface with registration, sign-in, user search, private chats, and message history
+- Group conversations with administrator-controlled member invitations
+- Editable display names and HTTPS profile-picture URLs
+- Persistent in-app notifications and browser notifications while WSChat is open
+- Password-confirmed account deletion with cascading personal-data cleanup
 - Live private-message delivery over authenticated WebSocket subscriptions
 - Sharded topic fan-out and bounded per-client send queues
 - Health and operational stats endpoints
@@ -40,6 +44,11 @@ Set `DATABASE_URL` to a PostgreSQL connection string before starting the server.
 - `POST /api/register` with `{"username":"alice","password":"at-least-10-chars"}`
 - `POST /api/login` with the same fields
 - `GET /api/me` to inspect the authenticated account
+- `GET /api/profile` and `PUT /api/profile` to read/update display name and HTTPS avatar URL
+- `GET /api/groups` and `POST /api/groups` to list/create group conversations; creation accepts `{"title":"Team","usernames":["bob","carol"]}`
+- `POST /api/groups/{id}/members` to invite a user (group admins only)
+- `GET /api/notifications` and `POST /api/notifications/{id}/read` to retrieve/acknowledge notifications
+- `DELETE /api/account` with `{"password":"your-password"}` to permanently delete the signed-in account
 - `POST /api/logout` to revoke the current session
 - `GET /api/users?q=al` to search usernames (authenticated)
 - `GET /api/conversations` to list your private conversations
@@ -49,7 +58,7 @@ Set `DATABASE_URL` to a PostgreSQL connection string before starting the server.
 
 Passwords are stored as PBKDF2-HMAC-SHA256 hashes with per-user random salts. Login issues a random, server-side session token in an HttpOnly, Secure, SameSite cookie. When `DATABASE_URL` is configured, the WebSocket endpoint requires that authenticated cookie and ignores the supplied `user` query parameter. Without a database, the original anonymous demo remains available and account endpoints return 503.
 
-The server automatically creates the account, session, conversation, membership, and message tables at startup. The browser interface uses these APIs for account management, private conversations, and persistent message history. New messages are broadcast over authenticated WebSocket topics (`dm:{id}`); only conversation members may subscribe, read, or send. The browser keeps a low-frequency HTTP sync as a fallback if the live connection drops.
+The server automatically creates the account, session, conversation, membership, message, profile, and notification schema at startup. New messages create persistent notifications for other conversation members. The browser can display notifications while the app is open if the user grants browser permission; background/offline Web Push is not configured in this release. The browser interface uses these APIs for account management, private conversations, and persistent message history. New messages are broadcast over authenticated WebSocket topics (`dm:{id}`); only conversation members may subscribe, read, or send. The browser keeps a low-frequency HTTP sync as a fallback if the live connection drops.
 
 ## HTTP endpoints
 
