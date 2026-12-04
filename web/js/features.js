@@ -48,6 +48,8 @@ appView?.parentNode?.insertBefore(featureArea, appView);
 
 let featureAccount = null;
 let groupPoll = null;
+let groupSocket = null;
+let groupReconnect = null;
 let notificationPoll = null;
 let seenNotificationIDs = new Set();
 let activeGroupID = null;
@@ -63,7 +65,10 @@ const showFeature = (html) => {
 const hideFeature = () => {
   featureArea.classList.add("hidden");
   clearInterval(groupPoll);
+  clearTimeout(groupReconnect);
   groupPoll = null;
+  groupReconnect = null;
+  if (groupSocket) { groupSocket.onclose = null; groupSocket.close(); groupSocket = null; }
   activeGroupID = null;
 };
 
@@ -149,6 +154,40 @@ async function openGroupChat(group) {
     <div class="feature-row"><input id="group-message-input" maxlength="4000" placeholder="Message the group"><button id="group-send" type="button">Send</button></div>
     <div class="feature-row"><input id="group-add-user" maxlength="32" placeholder="Add username (admins)"><button id="group-add" type="button">Add member</button></div>
   `;
+  const appendGroupMessage = (sender, body) => {
+    const box = chat.querySelector("#group-messages");
+    if (!box) return;
+    const item = document.createElement("div");
+    item.className = "feature-message";
+    item.textContent = "@" + sender + ": " + body;
+    box.append(item);
+    box.scrollTop = box.scrollHeight;
+  };
+  const connectGroupSocket = () => {
+    if (activeGroupID !== group.id) return;
+    const scheme = location.protocol === "https:" ? "wss:" : "ws:";
+    const socket = new WebSocket(scheme + "//" + location.host + "/ws");
+    groupSocket = socket;
+    socket.addEventListener("open", () => {
+      if (activeGroupID === group.id && groupSocket === socket) {
+        socket.send(JSON.stringify({type:"subscribe", topic:"dm:" + group.id}));
+      }
+    });
+    socket.addEventListener("message", event => {
+      if (activeGroupID !== group.id || groupSocket !== socket) return;
+      let message;
+      try { message = JSON.parse(event.data); } catch { return; }
+      if (message.type !== "message" || message.topic !== "dm:" + group.id) return;
+      let body = message.data;
+      try { body = JSON.parse(body); } catch { /* keep plain text */ }
+      appendGroupMessage(message.from || "member", String(body ?? ""));
+    });
+    socket.addEventListener("close", () => {
+      if (groupSocket === socket) groupSocket = null;
+      if (activeGroupID === group.id) groupReconnect = setTimeout(connectGroupSocket, 2000);
+    });
+  };
+  connectGroupSocket();
   const refresh = async () => {
     if (activeGroupID !== group.id) return;
     try {
@@ -171,7 +210,6 @@ async function openGroupChat(group) {
     try {
       await featureAPI("/api/conversations/" + group.id + "/messages", {method:"POST",body:JSON.stringify({body})});
       input.value = "";
-      await refresh();
     } catch (error) { featureError(error.message); }
   };
   chat.querySelector("#group-send").addEventListener("click", send);
@@ -186,7 +224,7 @@ async function openGroupChat(group) {
   });
   await refresh();
   clearInterval(groupPoll);
-  groupPoll = setInterval(refresh, 4000);
+  groupPoll = setInterval(refresh, 30000);
 }
 
 async function pollNotifications() {
