@@ -135,7 +135,7 @@ func (a *authServer) featureRoutes(mux *http.ServeMux) {
 				var memberID int64
 				if err=tx.QueryRow("SELECT id FROM users WHERE username=$1",name).Scan(&memberID); err!=nil { writeAuthJSON(w,404,map[string]string{"error":"one or more invited users do not exist"}); return }
 				if _,err=tx.Exec("INSERT INTO conversation_members(conversation_id,user_id) VALUES($1,$2)",id,memberID); err!=nil { writeAuthJSON(w,500,map[string]string{"error":"could not add group members"}); return }
-				if _,err=tx.Exec("INSERT INTO notifications(user_id,actor_id,conversation_id,kind,payload) VALUES($1,$2,$3,'group_invite',jsonb_build_object('title',$4))",memberID,u.ID,id,in.Title); err!=nil { writeAuthJSON(w,500,map[string]string{"error":"could not notify group members"}); return }
+				if _,err=tx.Exec("INSERT INTO notifications(user_id,actor_id,conversation_id,kind,payload) VALUES($1,$2,$3,'group_invite',jsonb_build_object('title',$4::text))",memberID,u.ID,id,in.Title); err!=nil { writeAuthJSON(w,500,map[string]string{"error":"could not notify group members"}); return }
 			}
 			if err=tx.Commit(); err!=nil { writeAuthJSON(w,500,map[string]string{"error":"could not save group"}); return }
 			writeAuthJSON(w,201,map[string]int64{"id":id})
