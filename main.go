@@ -63,6 +63,7 @@ func main() {
 		auth = &authServer{db: db}
 		if err = auth.migrate(); err != nil { log.Fatalf("database migration: %v", err) }
 		if err = auth.migrateFeatures(); err != nil { log.Fatalf("social features migration: %v", err) }
+		if err = auth.migrateMessagingLifecycle(); err != nil { log.Fatalf("message lifecycle migration: %v", err) }
 		defer db.Close()
 	} else { log.Println("DATABASE_URL not set: account APIs are disabled") }
 	hub := NewHub()
@@ -98,7 +99,7 @@ func main() {
 		}
 		client.Run()
 	})
-	if auth != nil { auth.routes(mux); auth.featureRoutes(mux) } else { mux.HandleFunc("/api/", func(w http.ResponseWriter,r *http.Request){http.Error(w,"account service requires DATABASE_URL",http.StatusServiceUnavailable)}) }
+	if auth != nil { auth.routes(mux); auth.featureRoutes(mux); auth.messageLifecycleRoutes(mux) } else { mux.HandleFunc("/api/", func(w http.ResponseWriter,r *http.Request){http.Error(w,"account service requires DATABASE_URL",http.StatusServiceUnavailable)}) }
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.WriteHeader(http.StatusOK)
