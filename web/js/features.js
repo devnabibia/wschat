@@ -33,7 +33,7 @@ document.head.append(featureStyle);
 
 const appView = document.getElementById("app-view");
 const featureBar = document.createElement("div");
-featureBar.className = "feature-bar";
+featureBar.className = "feature-bar hidden";
 featureBar.innerHTML = `
   <button type="button" id="profile-open">Edit profile</button>
   <button type="button" id="groups-open">Group chats</button>
@@ -242,11 +242,14 @@ document.getElementById("account-delete-open")?.addEventListener("click", () => 
 async function watchFeatureSession() {
   try {
     featureAccount = await featureAPI("/api/profile");
+    featureBar.classList.remove("hidden");
     clearInterval(notificationPoll);
     await pollNotifications();
     notificationPoll = setInterval(pollNotifications, 12000);
   } catch {
     clearInterval(notificationPoll);
+    featureBar.classList.add("hidden");
+    hideFeature();
     featureAccount = null;
   }
 }
