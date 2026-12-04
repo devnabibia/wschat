@@ -176,6 +176,29 @@ func (c *Client) handle(in Inbound) {
 		})
 		c.hub.Publish(in.Topic, msg)
 
+	case "call_signal":
+		if !strings.HasPrefix(in.Topic, "dm:") || c.authorizeTopic == nil || !c.authorizeTopic(in.Topic) {
+			c.reply("error", in.Topic, "calls are only available to authenticated conversation members")
+			return
+		}
+		c.mu.Lock()
+		_, subscribed := c.topics[in.Topic]
+		c.mu.Unlock()
+		if !subscribed {
+			c.reply("error", in.Topic, "subscribe to the conversation before signaling")
+			return
+		}
+		signal, ok := parseCallSignal(in.Data)
+		if !ok {
+			c.reply("error", in.Topic, "invalid call signal")
+			return
+		}
+		msg := mustMarshal(Outbound{
+			Type: "call_signal", Topic: in.Topic, From: c.user,
+			Data: mustMarshal(signal), TS: time.Now().UnixMilli(),
+		})
+		c.hub.Publish(in.Topic, msg)
+
 	case "who":
 		c.Enqueue(mustMarshal(Outbound{
 			Type: "who", Data: mustMarshal(c.pres.Online()),
