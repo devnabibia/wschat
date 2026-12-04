@@ -1,9 +1,10 @@
--- WSChat social features: additive migration, safe to run repeatedly.
+-- WSChat social features. Safe to run repeatedly.
 ALTER TABLE users ADD COLUMN IF NOT EXISTS display_name TEXT NOT NULL DEFAULT '';
 ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_url TEXT NOT NULL DEFAULT '';
-
 ALTER TABLE conversations ADD COLUMN IF NOT EXISTS title TEXT NOT NULL DEFAULT '';
 ALTER TABLE conversations ADD COLUMN IF NOT EXISTS is_group BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE conversations ADD COLUMN IF NOT EXISTS created_by BIGINT REFERENCES users(id) ON DELETE SET NULL;
+ALTER TABLE conversation_members ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'member';
 
 CREATE TABLE IF NOT EXISTS notifications (
     id BIGSERIAL PRIMARY KEY,
@@ -19,12 +20,17 @@ CREATE TABLE IF NOT EXISTS notifications (
 CREATE INDEX IF NOT EXISTS notifications_user_unread_idx
     ON notifications(user_id, created_at DESC) WHERE read_at IS NULL;
 
-CREATE TABLE IF NOT EXISTS push_subscriptions (
-    id BIGSERIAL PRIMARY KEY,
-    user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    endpoint TEXT NOT NULL UNIQUE,
-    p256dh TEXT NOT NULL,
-    auth_secret TEXT NOT NULL,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
-CREATE INDEX IF NOT EXISTS push_subscriptions_user_idx ON push_subscriptions(user_id);
+CREATE OR REPLACE FUNCTION wschat_notify_message() RETURNS trigger AS $$
+BEGIN
+    INSERT INTO notifications(user_id, actor_id, conversation_id, message_id, kind, payload)
+    SELECT cm.user_id, NEW.sender_id, NEW.conversation_id, NEW.id, 'message',
+           jsonb_build_object('preview', left(NEW.body, 120))
+    FROM conversation_members cm
+    WHERE cm.conversation_id = NEW.conversation_id AND cm.user_id <> NEW.sender_id;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS wschat_message_notification ON messages;
+CREATE TRIGGER wschat_message_notification
+    AFTER INSERT ON messages FOR EACH ROW EXECUTE FUNCTION wschat_notify_message();
