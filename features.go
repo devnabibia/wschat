@@ -165,7 +165,7 @@ func (a *authServer) featureRoutes(mux *http.ServeMux) {
 		rows,err:=a.db.Query(`
 			SELECT n.id,n.kind,COALESCE(actor.username,''),n.conversation_id,n.payload,n.created_at
 			FROM notifications n LEFT JOIN users actor ON actor.id=n.actor_id
-			WHERE n.user_id=$1 ORDER BY n.created_at DESC LIMIT 50`,u.ID)
+			WHERE n.user_id=$1 AND n.read_at IS NULL ORDER BY n.created_at DESC LIMIT 50`,u.ID)
 		if err!=nil { writeAuthJSON(w,500,map[string]string{"error":"could not load notifications"}); return }
 		defer rows.Close()
 		out:=[]notificationResponse{}
@@ -192,6 +192,7 @@ func (a *authServer) featureRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/account", func(w http.ResponseWriter,r *http.Request) {
 		u,ok:=a.requireAccount(w,r); if !ok{return}
 		if r.Method!=http.MethodDelete { http.Error(w,"method not allowed",405); return }
+		if !a.allowAuthAttempt(w,r,"delete-account",5) { return }
 		var in struct { Password string `json:"password"` }
 		if decodeJSON(w,r,&in)!=nil || in.Password=="" { writeAuthJSON(w,400,map[string]string{"error":"password confirmation is required"}); return }
 		var record string
