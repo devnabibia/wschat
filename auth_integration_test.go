@@ -68,7 +68,7 @@ func TestPrivateMessagingHTTPFlow(t *testing.T) {
  var profile profileResponse
  if response.StatusCode != http.StatusOK || json.Unmarshal(body, &profile) != nil || profile.DisplayName != "Alice A" || profile.AvatarURL != "https://example.com/alice.png" { t.Fatalf("unexpected profile response: status=%d body=%s", response.StatusCode, body) }
 
- response, body := request(alice, http.MethodGet, "/api/users?q=bo", nil)
+ response, body = request(alice, http.MethodGet, "/api/users?q=bo", nil)
  if response.StatusCode != http.StatusOK { t.Fatalf("user search status: %d body=%s", response.StatusCode, body) }
  var users []authAccount
  if err := json.Unmarshal(body, &users); err != nil { t.Fatal(err) }
