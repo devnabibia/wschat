@@ -2,7 +2,6 @@ package main
 
 import (
     "context"
-    "database/sql"
     "encoding/json"
     "log"
     "net/http"
@@ -83,7 +82,7 @@ func (a *authServer) sendPushForConversation(conversationID, senderID int64, sen
         }
         _ = response.Body.Close()
         if response.StatusCode == http.StatusGone || response.StatusCode == http.StatusNotFound {
-            if _, err := a.db.Exec("DELETE FROM push_subscriptions WHERE id=$1", item.id); err != nil && err != sql.ErrNoRows {
+            if _, err := a.db.Exec("DELETE FROM push_subscriptions WHERE id=$1", item.id); err != nil {
                 log.Printf("remove expired push subscription %d: %v", item.id, err)
             }
             continue
