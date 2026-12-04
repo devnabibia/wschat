@@ -238,9 +238,10 @@ func (a *authServer) mediaRoutes(mux *http.ServeMux) {
 			var item attachmentRecord
 			err = a.db.QueryRow(`INSERT INTO attachments(conversation_id,sender_id,object_key,filename,content_type,size_bytes)
 				VALUES($1,$2,$3,$4,$5,$6)
-				RETURNING id,conversation_id,$7,filename,content_type,size_bytes,created_at`,
-				conversationID, u.ID, objectKey, filename, contentType, len(data), u.Username).
-				Scan(&item.ID, &item.ConversationID, &item.Sender, &item.Filename, &item.ContentType, &item.Size, &item.CreatedAt)
+				RETURNING id,conversation_id,filename,content_type,size_bytes,created_at`,
+				conversationID, u.ID, objectKey, filename, contentType, len(data)).
+				Scan(&item.ID, &item.ConversationID, &item.Filename, &item.ContentType, &item.Size, &item.CreatedAt)
+			item.Sender = u.Username
 			if err != nil {
 				cleanup, cleanupErr := storage.signedRequest(http.MethodDelete, objectKey, "", nil)
 				if cleanupErr == nil {
