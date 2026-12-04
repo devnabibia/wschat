@@ -25,26 +25,7 @@ type CallSignal struct {
 	Payload json.RawMessage `json:"payload,omitempty"`
 }
 
-var validCallID = regexp.MustCompile(`^[A-Za-z0-9_-]{8,64}package main
-
-import (
-	"encoding/json"
-	"regexp"
-)
-
-// Client -> server
-//
-//	{"type":"subscribe","topic":"room1"}
-//	{"type":"unsubscribe","topic":"room1"}
-//	{"type":"publish","topic":"room1","data":"hello"}
-//	{"type":"who"}                      -> list of online users
-type Inbound struct {
-	Type  string          `json:"type"`
-	Topic string          `json:"topic,omitempty"`
-	Data  json.RawMessage `json:"data,omitempty"`
-}
-
-)
+var validCallID = regexp.MustCompile(`^[A-Za-z0-9_-]{8,64}$`)
 
 func parseCallSignal(raw json.RawMessage) (CallSignal, bool) {
 	var signal CallSignal
@@ -71,7 +52,7 @@ func parseCallSignal(raw json.RawMessage) (CallSignal, bool) {
 
 // Server -> client
 //
-//	type: "message" | "presence" | "who" | "error" | "ok"
+//	type: "message" | "presence" | "who" | "error" | "ok" | "call_signal"
 type Outbound struct {
 	Type  string          `json:"type"`
 	Topic string          `json:"topic,omitempty"`
