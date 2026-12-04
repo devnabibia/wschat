@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"testing"
+	"strings"
 )
 
 func TestParseCallSignal(t *testing.T) {
@@ -19,7 +20,7 @@ func TestParseCallSignal(t *testing.T) {
 		{"invalid call id", `{"kind":"hangup","call_id":"bad id"}`, false},
 		{"missing payload", `{"kind":"offer","call_id":"call_12345678"}`, false},
 		{"null payload", `{"kind":"ice","call_id":"call_12345678","payload":null}`, false},
-		{"oversized", `{"kind":"hangup","call_id":"call_12345678","padding":"` + string(make([]byte, 3500)) + `"}`, false},
+		{"oversized", `{"kind":"hangup","call_id":"call_12345678","padding":"` + strings.Repeat("a", 3500) + `"}`, false},
 		{"invalid json", `{"kind":`, false},
 	}
 	for _, tt := range tests {
