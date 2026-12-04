@@ -64,7 +64,7 @@ func loadS3Storage() (*s3Storage, error) {
 		return nil, fmt.Errorf("media storage is not configured")
 	}
 	endpoint, err := url.Parse(endpointText)
-	if err != nil || endpoint.Scheme != "https" || endpoint.Host == "" || endpoint.RawQuery != "" || endpoint.Fragment != "" {
+	if err != nil || endpoint.Scheme != "https" || endpoint.Host == "" || endpoint.User != nil || endpoint.RawQuery != "" || endpoint.Fragment != "" {
 		return nil, fmt.Errorf("R2_ENDPOINT must be an HTTPS endpoint without query or fragment")
 	}
 	if !safeBucketName.MatchString(bucket) {
@@ -122,7 +122,7 @@ func (s *s3Storage) signedRequest(method, objectKey, contentType string, body []
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
 	}
-	client := &http.Client{Timeout: 30 * time.Second}
+	client := &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}
 	return client.Do(req)
 }
 
@@ -189,6 +189,9 @@ func (a *authServer) mediaRoutes(mux *http.ServeMux) {
 			}
 			writeAuthJSON(w, http.StatusOK, items)
 		case http.MethodPost:
+			if !a.allowAuthAttempt(w, r, "upload-attachment", 30) {
+				return
+			}
 			storage, err := loadS3Storage()
 			if err != nil {
 				writeAuthJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "file storage is not configured yet"})
@@ -199,6 +202,7 @@ func (a *authServer) mediaRoutes(mux *http.ServeMux) {
 				writeAuthJSON(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "file is too large; maximum size is 25 MB"})
 				return
 			}
+			if r.MultipartForm != nil { defer r.MultipartForm.RemoveAll() }
 			file, header, err := r.FormFile("file")
 			if err != nil {
 				writeAuthJSON(w, http.StatusBadRequest, map[string]string{"error": "choose a file to upload"})
