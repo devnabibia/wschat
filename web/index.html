@@ -16,12 +16,30 @@
     .workspace{display:grid;grid-template-columns:320px 1fr;gap:16px;flex:1;min-height:620px}.sidebar{display:flex;flex-direction:column;overflow:hidden}.side-head{padding:19px 18px 14px;border-bottom:1px solid #eef0f5}.side-title{display:flex;align-items:center;justify-content:space-between}.side-title h2{font-size:16px;margin:0}.me{font-size:12px;color:#858ba0;margin-top:5px}.new-chat{display:flex;gap:8px;margin-top:15px}.new-chat input{min-width:0;padding:10px}.new-chat button{padding:0 13px}.user-results{display:grid;gap:4px;margin-top:8px}.user-result{background:#f3f4ff;color:#4d50d7;text-align:left;padding:9px 12px;font-size:13px;box-shadow:none}
     .conversation-list{overflow:auto;padding:8px}.conversation{width:100%;display:flex;align-items:center;gap:11px;padding:12px;border-radius:13px;background:transparent;color:#252a40;text-align:left;box-shadow:none}.conversation:hover,.conversation.active{background:#f0f1ff;filter:none}.avatar{width:39px;height:39px;flex:none;border-radius:50%;display:grid;place-items:center;background:#e9eaff;color:#5558e8;font-weight:750}.conv-copy{min-width:0;flex:1}.conv-name{font-weight:700;font-size:14px}.conv-last{font-size:12px;color:#858ba0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:3px}
     .chat{display:flex;flex-direction:column;overflow:hidden;min-width:0}.chat-head{padding:17px 20px;border-bottom:1px solid #eef0f5;display:flex;align-items:center;justify-content:space-between}.chat-head h2{font-size:16px;margin:0}.chat-head p{font-size:12px;color:#858ba0;margin:4px 0 0}.messages{flex:1;overflow:auto;padding:22px;display:flex;flex-direction:column;gap:12px;min-height:420px}.empty{margin:auto;text-align:center;color:#858ba0;font-size:14px;max-width:280px;line-height:1.7}.bubble{max-width:min(75%,560px);align-self:flex-start}.bubble.mine{align-self:flex-end}.bubble .who{font-size:11px;color:#858ba0;margin:0 5px 4px}.bubble .body{padding:11px 14px;border-radius:16px 16px 16px 5px;background:#f0f1f7;white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px;line-height:1.5}.bubble.mine .body{background:linear-gradient(135deg,#5558e8,#7779ef);color:#fff;border-radius:16px 16px 5px 16px}.composer{display:flex;gap:9px;padding:13px 15px;border-top:1px solid #eef0f5}.composer input{flex:1;min-width:0}.composer button{min-width:84px}.hidden{display:none!important}.toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#252a40;color:white;padding:10px 15px;border-radius:10px;font-size:13px;box-shadow:0 8px 24px #0002}
+    .top-actions{display:flex;align-items:center;gap:9px}.theme-toggle{background:#fff;color:#454a62;border:1px solid #e1e4ef;padding:9px 12px;font-size:13px;box-shadow:none}
+    [data-theme="dark"]{color-scheme:dark;color:#e7e9f5;background:#111522}
+    [data-theme="dark"] body{background:radial-gradient(circle at 15% 0,#25294a 0,transparent 34%),#111522;color:#e7e9f5}
+    [data-theme="dark"] .brand p,[data-theme="dark"] .subtle,[data-theme="dark"] .me,[data-theme="dark"] .auth-card>p,[data-theme="dark"] .switch,[data-theme="dark"] .chat-head p,[data-theme="dark"] .conv-last,[data-theme="dark"] .bubble .who,[data-theme="dark"] .feature-muted{color:#9ba3bd}
+    [data-theme="dark"] .card,[data-theme="dark"] .feature-panel{background:#1b2030;border-color:#30384e;box-shadow:0 18px 50px #0003}
+    [data-theme="dark"] .field label{color:#c5cbe0}
+    [data-theme="dark"] input{background:#131827;color:#edf0fb;border-color:#39425a}
+    [data-theme="dark"] input::placeholder{color:#7f89a5}
+    [data-theme="dark"] .theme-toggle{background:#252c40;color:#f2d78c;border-color:#414b65}
+    [data-theme="dark"] .side-head,[data-theme="dark"] .chat-head,[data-theme="dark"] .composer{border-color:#30384e}
+    [data-theme="dark"] .conversation{color:#e7e9f5}
+    [data-theme="dark"] .conversation:hover,[data-theme="dark"] .conversation.active{background:#292f49}
+    [data-theme="dark"] .avatar{background:#30365a;color:#bfc2ff}
+    [data-theme="dark"] .user-result{background:#292f49;color:#c4c5ff}
+    [data-theme="dark"] .bubble .body{background:#2a3042;color:#e7e9f5}
+    [data-theme="dark"] .feature-item,[data-theme="dark"] .feature-chat{background:#252c40;border-color:#39425a;color:#e7e9f5}
+    [data-theme="dark"] .feature-message{background:#30384e;color:#e7e9f5}
+    [data-theme="dark"] .feature-panel h3{color:#f1f3fc}
     @media(max-width:760px){.shell{padding:15px 12px}.workspace{grid-template-columns:1fr;min-height:calc(100vh - 100px)}.sidebar{max-height:300px}.conversation-list{display:flex;overflow-x:auto}.conversation{min-width:210px;width:auto}.chat{min-height:480px}.messages{min-height:330px;padding:16px}.auth-card{padding:24px}.top{margin-bottom:14px}}
   </style>
 </head>
 <body>
   <main class="shell">
-    <header class="top"><div class="brand"><div class="mark">W</div><div><h1>WSChat</h1><p>Private conversations, made simple.</p></div></div><button id="logout" class="hidden">Sign out</button></header>
+    <header class="top"><div class="brand"><div class="mark">W</div><div><h1>WSChat</h1><p>Private conversations, made simple.</p></div></div><div class="top-actions"><button id="theme-toggle" class="theme-toggle" type="button" aria-label="Switch to dark mode" aria-pressed="false">☾ Dark mode</button><button id="logout" class="hidden">Sign out</button></div></header>
     <section id="auth-view" class="auth-wrap">
       <div class="card auth-card"><h2 id="auth-title">Welcome back</h2><p id="auth-subtitle">Sign in to continue your conversations.</p>
         <form id="auth-form"><div class="field"><label for="username">Username</label><input id="username" name="username" minlength="2" maxlength="32" pattern="[A-Za-z0-9_]{2,32}" autocomplete="username" required placeholder="Your username"></div>
@@ -39,5 +57,5 @@
         <form id="composer" class="composer hidden"><input id="message-input" maxlength="4000" autocomplete="off" placeholder="Write a message…"><button id="send-button" type="submit">Send</button></form>
       </section>
     </section>
-  </main><div id="toast" class="toast hidden" role="status"></div><script type="module" src="js/demo.js"></script><script type="module" src="js/features.js"></script>
+  </main><div id="toast" class="toast hidden" role="status"></div><script type="module" src="js/theme.js"></script><script type="module" src="js/demo.js"></script><script type="module" src="js/features.js"></script>
 </body></html>
