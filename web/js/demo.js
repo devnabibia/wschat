@@ -58,12 +58,22 @@ $("auth-form").addEventListener("submit", async (event) => {
   const password = $("password").value;
   if (!/^[A-Za-z0-9_]{2,32}$/.test(username)) { showAuthError("Use 2–32 letters, numbers, or underscores for your username."); return; }
   if (password.length < 10 || password.length > 128) { showAuthError("Your password must be 10–128 characters."); return; }
-  const button = $("auth-submit"); button.disabled = true;
+  const button = $("auth-submit");
+  const form = $("auth-form");
+  const submitLabel = mode === "register" ? "Create account" : "Sign in";
+  button.disabled = true;
+  button.textContent = mode === "register" ? "Creating account…" : "Signing in…";
+  form.setAttribute("aria-busy", "true");
   try {
     const user = await api(mode === "register" ? "/api/register" : "/api/login", { method: "POST", body: JSON.stringify({ username, password }) });
     showApp(user);
-  } catch (error) { showAuthError(error.message); }
-  finally { button.disabled = false; }
+  } catch (error) {
+    showAuthError(error.message);
+  } finally {
+    button.disabled = false;
+    button.textContent = submitLabel;
+    form.removeAttribute("aria-busy");
+  }
 });
 $("logout").addEventListener("click", async () => {
   stopPolling();
