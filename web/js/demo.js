@@ -162,7 +162,7 @@ function renderMessages(items, preserveScroll = false) {
     const wrap = document.createElement("div"); wrap.className = "bubble" + (mine ? " mine" : "");
     const meta = document.createElement("div"); meta.className = "who";
     const when = new Date(message.created_at); const time = Number.isNaN(when.getTime()) ? "" : when.toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
-    meta.textContent = (mine ? "You" : "@" + message.sender) + (time ? " · " + time : "");
+    meta.textContent = (mine ? "You" : "@" + message.sender) + (time ? " · " + time : "") + (message.edited_at ? " · edited" : "");
     const body = document.createElement("div"); body.className = "body"; body.textContent = message.body;
     wrap.append(meta, body);
     if (mine && message.body !== "This message was deleted") {
@@ -185,6 +185,21 @@ function renderMessages(items, preserveScroll = false) {
         } catch (error) { notify(error.message); }
       });
       actions.append(edit, document.createTextNode(" · "), remove); wrap.append(actions);
+    }
+    if (mine && message.id) {
+      const receipt = document.createElement("div");
+      receipt.className = "who";
+      receipt.textContent = "Sent";
+      wrap.append(receipt);
+      // Receipts are fetched only for the most recent 20 outgoing messages.
+      if (items.slice(-20).some(item => item.id === message.id)) {
+        api("/api/messages/" + encodeURIComponent(message.id) + "/receipts")
+          .then(readers => {
+            if (!Array.isArray(readers) || !readers.length || !receipt.isConnected) return;
+            receipt.textContent = "Seen by " + readers.filter(item => item.read_at).map(item => "@" + item.username).join(", ");
+          })
+          .catch(() => {});
+      }
     }
     box.append(wrap);
   }
