@@ -158,12 +158,35 @@ function renderMessages(items, preserveScroll = false) {
   box.replaceChildren();
   if (!items.length) { const empty = document.createElement("div"); empty.className = "empty"; empty.textContent = "No messages yet. Say hello to @" + activeConversation.username + "."; box.append(empty); return; }
   for (const message of items) {
-    const wrap = document.createElement("div"); wrap.className = "bubble" + (message.sender_id === account.id ? " mine" : "");
+    const mine = message.sender_id === account.id;
+    const wrap = document.createElement("div"); wrap.className = "bubble" + (mine ? " mine" : "");
     const meta = document.createElement("div"); meta.className = "who";
     const when = new Date(message.created_at); const time = Number.isNaN(when.getTime()) ? "" : when.toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
-    meta.textContent = (message.sender_id === account.id ? "You" : "@" + message.sender) + (time ? " · " + time : "");
+    meta.textContent = (mine ? "You" : "@" + message.sender) + (time ? " · " + time : "");
     const body = document.createElement("div"); body.className = "body"; body.textContent = message.body;
-    wrap.append(meta, body); box.append(wrap);
+    wrap.append(meta, body);
+    if (mine && message.body !== "This message was deleted") {
+      const actions = document.createElement("div"); actions.className = "who";
+      const edit = document.createElement("button"); edit.type = "button"; edit.className = "link"; edit.textContent = "Edit";
+      edit.addEventListener("click", async () => {
+        const next = window.prompt("Edit your message:", message.body);
+        if (next === null || !next.trim() || next.trim() === message.body) return;
+        try {
+          await api("/api/messages/" + encodeURIComponent(message.id), { method: "PATCH", body: JSON.stringify({ body: next.trim() }) });
+          await loadMessages(); notify("Message updated.");
+        } catch (error) { notify(error.message); }
+      });
+      const remove = document.createElement("button"); remove.type = "button"; remove.className = "link"; remove.textContent = "Delete";
+      remove.addEventListener("click", async () => {
+        if (!window.confirm("Delete this message?")) return;
+        try {
+          await api("/api/messages/" + encodeURIComponent(message.id), { method: "DELETE" });
+          await loadMessages(); notify("Message deleted.");
+        } catch (error) { notify(error.message); }
+      });
+      actions.append(edit, document.createTextNode(" · "), remove); wrap.append(actions);
+    }
+    box.append(wrap);
   }
   if (!preserveScroll || nearBottom) box.scrollTop = box.scrollHeight;
 }
